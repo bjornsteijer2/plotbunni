@@ -52,4 +52,13 @@ await step('excluded-stays-excluded', async () => {
   check('the unticked text is intact', (await data()).scenes.s4.content === 'Alice left.');
 });
 
+await step('skipped-not-counted', async () => {
+  await dlg().getByLabel('Concept names and aliases').click();
+  await dlg().getByLabel('Find', { exact: true }).fill('Zed Town');
+  await dlg().getByLabel('Replace with').fill('');
+  await dlg().getByRole('button', { name: /^Replace selected/ }).click();
+  await dlg().getByText('Replaced: 0', { exact: true }).waitFor({ timeout: 4000 });
+  check('a name that would be emptied is not counted', (await data()).concepts[1].name === 'Zed Town');
+});
+
 await finish();

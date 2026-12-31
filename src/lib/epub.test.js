@@ -49,6 +49,11 @@ test('an empty chapter and a novel without chapters are still valid', async () =
   assert.match(await text(none.zip, 'OEBPS/nav.xhtml'), /<li>/);
 });
 
+test('the book declares the given language', async () => {
+  const { zip } = await open({ title: 'T', language: 'fr', chapters: [{ title: 'C', scenes: ['x'] }] });
+  assert.match(await text(zip, 'OEBPS/content.opf'), /<dc:language>fr<\/dc:language>/);
+});
+
 test('cover is optional', async () => {
   const without = await open({ title: 'T', chapters: [] });
   assert.doesNotMatch(await text(without.zip, 'OEBPS/content.opf'), /cover/);

@@ -330,6 +330,11 @@ const NovelGridView = () => {
       for (const meta of await idb.getAllNovelMetadata()) {
         const data = await idb.getNovelData(meta.id);
         if (!data) continue;
+        // A chat written by the old version may not have been moved yet.
+        await idb.loadChat(meta.id, t('ai_chat_modal_thinking_indicator')).catch((err) => {
+          console.error('Reading an old chat failed:', err);
+          toast({ title: t('chat_load_failed_title'), description: `${meta.name}: ${err.message}`, variant: "destructive" });
+        });
         const extras = {};
         for (const kind of idb.EXTRA_KINDS) {
           const value = await idb.getExtra(meta.id, kind);

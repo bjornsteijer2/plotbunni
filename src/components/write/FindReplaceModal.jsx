@@ -74,10 +74,13 @@ export const FindReplaceModal = ({ onClose }) => {
     }
     const sceneUpdates = {};
     const conceptUpdates = {};
+    let replaced = 0;
     changed.forEach((f) => {
+      if (!f.scene && !f.novel && !f.value.trim()) return; // a name or alias is never emptied
+      replaced += changes.get(f.id).length;
       if (f.scene) sceneUpdates[f.scene] = { ...sceneUpdates[f.scene], id: f.scene, [f.key]: f.value };
       else if (f.novel) updateNovelDetails({ synopsis: f.value });
-      else if (f.value.trim()) { // a name or alias is never emptied
+      else {
         const concept = concepts.find((c) => c.id === f.concept);
         const update = conceptUpdates[f.concept] || { id: concept.id, name: concept.name, aliases: [...(concept.aliases || [])] };
         if (f.alias === undefined) update.name = f.value;
@@ -90,7 +93,7 @@ export const FindReplaceModal = ({ onClose }) => {
     // Cleared, so a second press cannot replace what was left unticked.
     setQuery('');
     setExcluded(new Set());
-    setMessage(t('find_replace_done', { count: selected.length }));
+    setMessage(t('find_replace_done', { count: replaced }));
   };
 
   const change = (setter) => (e) => {

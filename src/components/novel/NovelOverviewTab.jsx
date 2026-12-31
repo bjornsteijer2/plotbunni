@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import Joyride, { ACTIONS, EVENTS, STATUS } from 'react-joyride';
 import { ScrollArea } from "@/components/ui/scroll-area"; // Import ScrollArea
 import { useData } from '../../context/DataContext';
@@ -63,7 +64,6 @@ const NovelOverviewTab = () => {
   const [localTone, setLocalTone] = useState('');
   const [localWritingStyle, setLocalWritingStyle] = useState('');
   const [pendingStyle, setPendingStyle] = useState(null); // sample awaiting confirmation
-  const [originalNovelName, setOriginalNovelName] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false); // For collapsible
   const { toast } = useToast();
@@ -97,13 +97,32 @@ const NovelOverviewTab = () => {
   const dropZoneRef = useRef(null);
   const isMounted = useRef(false);
 
+  // Typed fields are saved after a pause, and at once when the overview goes away.
+  const typed = useRef({});
+  const { schedule } = useDebouncedSave((id, { novelName, ...details }) => {
+    typed.current = {};
+    const failed = (description) => (error) => {
+      console.error('Auto-saving the overview failed:', error);
+      toast({ title: t('novel_overview_toast_error_title'), description: t(description), variant: "destructive" });
+    };
+    if (novelName !== undefined) {
+      updateNovelMetadata(id, { name: novelName }).catch(failed('novel_overview_toast_error_autosave_name_desc'));
+    }
+    updateNovelDetails(details);
+  }, 1500);
+  const type = (setLocal, field) => (value) => {
+    setLocal(value);
+    typed.current = { ...typed.current, [field]: value };
+    schedule(novelId, typed.current);
+  };
+
   const pickStyleExample = (id) => {
     const sample = STYLE_EXAMPLES.find(s => s.id === id);
     if (!sample) return;
     // Never overwrite a passage the user wrote or edited without asking.
     const isOwnText = localWritingStyle.trim() && !STYLE_EXAMPLES.some(s => s.text === localWritingStyle);
     if (isOwnText) setPendingStyle(sample.text);
-    else setLocalWritingStyle(sample.text);
+    else type(setLocalWritingStyle, 'writingStyle')(sample.text);
   };
 
   const triggerFileUpload = () => {
@@ -118,6 +137,7 @@ const NovelOverviewTab = () => {
     };
   }, []);
 
+  // Read only when the novel changes, so a name still being saved is not undone on screen.
   useEffect(() => {
     if (novelId) {
       const fetchMetadata = async () => {
@@ -125,11 +145,13 @@ const NovelOverviewTab = () => {
         const currentMeta = allMeta.find(m => m.id === novelId);
         if (currentMeta) {
           setLocalNovelName(currentMeta.name);
-          setOriginalNovelName(currentMeta.name);
         }
       };
       fetchMetadata();
     }
+  }, [novelId]);
+
+  useEffect(() => {
     setLocalAuthorName(authorName || '');
     setLocalSynopsis(synopsis || '');
     setLocalCoverImage(coverImage || null);
@@ -204,67 +226,6 @@ const NovelOverviewTab = () => {
     // The setTimeout was causing a race condition with prop synchronization.
     // The console.log inside the original setTimeout would also log the stale value of localCoverImage due to closure.
   };
-
-  // Debounced effect for saving text inputs
-  useEffect(() => {
-    if (!isMounted.current || !novelId) {
-      return;
-    }
-
-    const handler = setTimeout(async () => {
-
-      // Update novel name in metadata if changed
-      if (localNovelName !== originalNovelName) {
-        try {
-          await updateNovelMetadata(novelId, { name: localNovelName });
-          setOriginalNovelName(localNovelName); // Update original name after successful save
-        } catch (error) {
-          console.error("Error auto-saving novel name:", error);
-          toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_name_desc'), variant: "destructive" });
-        }
-      }
-
-      // Update other details if they have changed from DataContext's state
-      if (
-        localAuthorName !== authorName || 
-        localSynopsis !== synopsis ||
-        localPointOfView !== pointOfView ||
-        localGenre !== genre ||
-        localTimePeriod !== timePeriod ||
-        localTargetAudience !== targetAudience ||
-        localThemes !== themes ||
-        localTone !== tone ||
-        localWritingStyle !== writingStyle
-      ) {
-        try {
-          updateNovelDetails({
-            authorName: localAuthorName,
-            synopsis: localSynopsis,
-            coverImage: localCoverImage, // Pass current localCoverImage
-            pointOfView: localPointOfView,
-            genre: localGenre,
-            timePeriod: localTimePeriod,
-            targetAudience: localTargetAudience,
-            themes: localThemes,
-            tone: localTone,
-            writingStyle: localWritingStyle,
-          });
-        } catch (error) {
-          console.error("Error auto-saving novel details:", error);
-          toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_details_desc'), variant: "destructive" });
-        }
-      }
-    }, 1500); // 1.5-second debounce
-
-    return () => {
-      clearTimeout(handler);
-    };
-  }, [
-    localNovelName, localAuthorName, localSynopsis, localPointOfView, localGenre, localTimePeriod, localTargetAudience, localThemes, localTone, localWritingStyle,
-    novelId, updateNovelDetails, updateNovelMetadata, toast, 
-    originalNovelName, authorName, synopsis, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle,
-    localCoverImage
-  ]);
 
   // Effect for immediate cover image save
   useEffect(() => {
@@ -633,7 +594,7 @@ const NovelOverviewTab = () => {
           <Input
             id="novelName"
             value={localNovelName}
-            onChange={(e) => setLocalNovelName(e.target.value)}
+            onChange={(e) => type(setLocalNovelName, 'novelName')(e.target.value)}
             placeholder={t('novel_overview_placeholder_novel_name')}
           />
         </div>
@@ -643,7 +604,7 @@ const NovelOverviewTab = () => {
           <Input
             id="authorName"
             value={localAuthorName}
-            onChange={(e) => setLocalAuthorName(e.target.value)}
+            onChange={(e) => type(setLocalAuthorName, 'authorName')(e.target.value)}
             placeholder={t('novel_overview_placeholder_author_name')}
           />
         </div>
@@ -654,7 +615,7 @@ const NovelOverviewTab = () => {
             <Textarea
               id="synopsis"
               value={localSynopsis}
-              onChange={(e) => setLocalSynopsis(e.target.value)}
+              onChange={(e) => type(setLocalSynopsis, 'synopsis')(e.target.value)}
               placeholder={t('novel_overview_placeholder_synopsis')}
               rows={4}
               className={showAiFeatures ? "pr-10" : ""} // Add padding for the button
@@ -701,7 +662,7 @@ const NovelOverviewTab = () => {
               <Input
                 id="pointOfView"
                 value={localPointOfView}
-                onChange={(e) => setLocalPointOfView(e.target.value)}
+                onChange={(e) => type(setLocalPointOfView, 'pointOfView')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_pov')}
               />
             </div>
@@ -710,7 +671,7 @@ const NovelOverviewTab = () => {
               <Input
                 id="genre"
                 value={localGenre}
-                onChange={(e) => setLocalGenre(e.target.value)}
+                onChange={(e) => type(setLocalGenre, 'genre')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_genre')}
               />
             </div>
@@ -719,7 +680,7 @@ const NovelOverviewTab = () => {
               <Input
                 id="timePeriod"
                 value={localTimePeriod}
-                onChange={(e) => setLocalTimePeriod(e.target.value)}
+                onChange={(e) => type(setLocalTimePeriod, 'timePeriod')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_time_period')}
               />
             </div>
@@ -728,7 +689,7 @@ const NovelOverviewTab = () => {
               <Input
                 id="targetAudience"
                 value={localTargetAudience}
-                onChange={(e) => setLocalTargetAudience(e.target.value)}
+                onChange={(e) => type(setLocalTargetAudience, 'targetAudience')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_target_audience')}
               />
             </div>
@@ -737,7 +698,7 @@ const NovelOverviewTab = () => {
               <Textarea
                 id="themes"
                 value={localThemes}
-                onChange={(e) => setLocalThemes(e.target.value)}
+                onChange={(e) => type(setLocalThemes, 'themes')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_themes')}
                 rows={3}
               />
@@ -747,7 +708,7 @@ const NovelOverviewTab = () => {
               <Textarea
                 id="tone"
                 value={localTone}
-                onChange={(e) => setLocalTone(e.target.value)}
+                onChange={(e) => type(setLocalTone, 'tone')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_tone')}
                 rows={3}
               />
@@ -769,7 +730,7 @@ const NovelOverviewTab = () => {
               <Textarea
                 id="writingStyle"
                 value={localWritingStyle}
-                onChange={(e) => setLocalWritingStyle(e.target.value)}
+                onChange={(e) => type(setLocalWritingStyle, 'writingStyle')(e.target.value)}
                 placeholder={t('novel_overview_placeholder_writing_style')}
                 rows={6}
               />
@@ -778,7 +739,7 @@ const NovelOverviewTab = () => {
                 onOpenChange={(open) => !open && setPendingStyle(null)}
                 title={t('novel_overview_writing_style_replace_title')}
                 description={t('novel_overview_writing_style_replace_desc')}
-                onConfirm={() => { setLocalWritingStyle(pendingStyle); setPendingStyle(null); }}
+                onConfirm={() => { type(setLocalWritingStyle, 'writingStyle')(pendingStyle); setPendingStyle(null); }}
               />
             </div>
           </CollapsibleContent>
@@ -885,7 +846,7 @@ const NovelOverviewTab = () => {
           novelDataTokens={aiSynopsisContext.estimatedTokens}
           novelDataLevel={aiSynopsisContext.level}
           onAccept={(suggestion) => {
-            setLocalSynopsis(suggestion);
+            type(setLocalSynopsis, 'synopsis')(suggestion);
             setIsAISuggestionModalOpen(false);
           }}
           fieldLabel={t('novel_overview_ai_modal_field_label_synopsis')}

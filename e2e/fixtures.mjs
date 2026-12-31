@@ -33,8 +33,14 @@ export async function setup({ reply = (n) => `Generated ${n}`, ...scenes } = {})
     // Switches the tests use to make storage fail.
     const get = IDBObjectStore.prototype.get;
     IDBObjectStore.prototype.get = function (key) {
-      if (String(key).startsWith('novel_data_') && sessionStorage.getItem('failLoad')) throw new Error('forced load failure');
+      const fail = sessionStorage.getItem('failLoad'); // '1' or a key prefix
+      if (fail && String(key).startsWith(fail === '1' ? 'novel_data_' : fail)) throw new Error('forced load failure');
       return get.call(this, key);
+    };
+    const openDb = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (...args) {
+      if (sessionStorage.getItem('failOpen')) throw new Error('forced open failure');
+      return openDb.apply(this, args);
     };
     const put = IDBObjectStore.prototype.put;
     IDBObjectStore.prototype.put = function (...args) {

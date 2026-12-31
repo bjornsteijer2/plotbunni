@@ -52,8 +52,6 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   const [dailyGoal, setDailyGoal] = useState(0);
   const [wordLog, setWordLog] = useState(null);
   const [summaries, setSummaries] = useState({});
-  const summariesRef = useRef(summaries);
-  summariesRef.current = summaries;
   // Change in words that did not come from typing, not yet in the log.
   const excludedWords = useRef(0);
   // Keyed by the scene object, so only a changed scene is counted again.
@@ -350,6 +348,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
 
 
   const deleteScene = (sceneId, parentChapterId, updateParentChapterOrder = true) => {
+    // Words that leave with the scene do not count against today.
+    excludedWords.current -= countWords(scenesRef.current[sceneId]?.content);
     setScenes(prev => {
       const newState = { ...prev };
       delete newState[sceneId];
@@ -424,10 +424,16 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     return () => { cancelled = true; };
   }, [novelId]);
 
+  // Added to what is stored, one at a time: the copy in memory may not be loaded.
+  const summaryQueue = useRef(Promise.resolve());
   const saveSummary = useCallback((sceneId, entry) => {
-    summariesRef.current = { ...summariesRef.current, [sceneId]: entry };
-    setSummaries(summariesRef.current);
-    return setExtra(novelId, 'summaries', summariesRef.current);
+    const result = summaryQueue.current.then(async () => {
+      const merged = { ...(await getExtra(novelId, 'summaries')), [sceneId]: entry };
+      await setExtra(novelId, 'summaries', merged);
+      setSummaries(merged);
+    });
+    summaryQueue.current = result.catch(() => {});
+    return result;
   }, [novelId]);
 
   // --- Data Persistence ---

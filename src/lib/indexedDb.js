@@ -1,3 +1,5 @@
+import { savable } from './chatHistory.js';
+
 // Helper function to generate UUID, with fallback for older browsers
 function generateUUID() {
   if (crypto && crypto.randomUUID) {
@@ -42,6 +44,8 @@ function openDB() {
       reject(event.target.error);
     };
   });
+  // A failed open is not kept, so that "Try again" opens anew.
+  dbPromise.catch(() => { dbPromise = undefined; });
   return dbPromise;
 }
 
@@ -261,3 +265,15 @@ export async function deleteNovel(novelId) {
   // Remove from metadata list
   await updateMetadataList(list => list.filter(meta => meta.id !== novelId));
 }
+
+// The chat of a novel. Older versions kept it in localStorage: that is moved here on first use.
+export const loadChat = async (novelId, placeholder) => {
+  const saved = await getExtra(novelId, 'chat');
+  if (saved !== undefined) return saved;
+  const keys = [`plotbunni_chat_messages_${novelId}`, `plothare_chat_messages_${novelId}`];
+  const old = keys.map((key) => localStorage.getItem(key)).find(Boolean);
+  const messages = old ? savable(JSON.parse(old), placeholder) : [];
+  if (old) await setExtra(novelId, 'chat', messages);
+  keys.forEach((key) => localStorage.removeItem(key));
+  return messages;
+};

@@ -24,7 +24,7 @@ ${body}
 </body>
 </html>`;
 
-export async function buildEpub({ title, author, cover, chapters }) {
+export async function buildEpub({ title, author, cover, chapters, language = 'en' }) {
   const list = chapters.length ? chapters : [{ title, scenes: [] }];
   const image = /^data:image\/(png|jpeg|gif|webp|svg\+xml);base64,(.+)$/.exec(cover || '');
   const coverName = image && `cover.${image[1] === 'svg+xml' ? 'svg' : image[1] === 'jpeg' ? 'jpg' : image[1]}`;
@@ -50,7 +50,7 @@ ${list.map((chapter, i) => `<li><a href="chapter${i + 1}.xhtml">${escape(chapter
 <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
 <dc:identifier id="id">urn:plotbunni:${Date.now()}</dc:identifier>
 <dc:title>${escape(title)}</dc:title>
-<dc:language>en</dc:language>
+<dc:language>${escape(language)}</dc:language>
 ${author ? `<dc:creator>${escape(author)}</dc:creator>` : ''}
 <meta property="dcterms:modified">${new Date().toISOString().replace(/\.\d+Z$/, 'Z')}</meta>
 </metadata>

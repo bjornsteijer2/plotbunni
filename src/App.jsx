@@ -154,7 +154,8 @@ function App({ novelId }) { // novelId is passed as a prop from NovelEditorLayou
     <div className="flex flex-col h-screen overflow-hidden">
       <header className="flex items-center justify-between p-3 border-b bg-background shadow-sm print:hidden">
         <div className="flex items-center min-w-0"> {/* Left side items: Home, Novel Name, Tabs */}
-          <Link to="/" className="p-2 rounded-md hover:bg-muted mr-2 flex-shrink-0" title={t('back_to_novels')}>
+          {/* Leaving unmounts the data store together with the editors: save while it is still there. */}
+          <Link to="/" onClick={() => window.dispatchEvent(new Event('plotbunni-flush'))} className="p-2 rounded-md hover:bg-muted mr-2 flex-shrink-0" title={t('back_to_novels')}>
             <Home className="h-5 w-5 text-foreground" />
           </Link>
 

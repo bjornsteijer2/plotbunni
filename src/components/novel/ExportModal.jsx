@@ -20,7 +20,7 @@ import { removeIndentation } from '@/lib/utils';
 
 
 export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const [exportFormat, setExportFormat] = useState('markdown'); // 'markdown', 'txt', 'pdf', or 'zip'
   const [includeToc, setIncludeToc] = useState(true);
   const [showActSceneNames, setShowActSceneNames] = useState(true);
@@ -445,7 +445,9 @@ export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
       const { buildEpub } = await import('@/lib/epub');
       const fileName = `${novelName.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'novel'}.epub`;
       downloadFile({
-        data: await buildEpub({ title: novelName, author: authorName, cover: coverImage, chapters: book }),
+        data: await buildEpub({ title: novelName, author: authorName, cover: coverImage, chapters: book,
+          // The interface language: a novel has none of its own. The app calls Chinese 'cn'.
+          language: i18n.language === 'cn' ? 'zh' : i18n.language }),
         fileName,
         fileType: 'application/epub+zip',
       });

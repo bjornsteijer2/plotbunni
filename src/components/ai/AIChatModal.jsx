@@ -26,7 +26,7 @@ import { useData } from '../../context/DataContext';
 import { tokenCount, cn } from '../../lib/utils';
 import { generateContextWithRetry } from '../../lib/aiContextUtils';
 import { getSamplingParams } from '@/lib/samplingParams';
-import { getExtra, setExtra } from '@/lib/indexedDb';
+import { setExtra, loadChat } from '@/lib/indexedDb';
 import { savable, toPayload } from '@/lib/chatHistory';
 import { useToast } from '@/hooks/use-toast';
 
@@ -108,18 +108,11 @@ export const AIChatModal = ({
     });
   }, [currentNovelId, t, toast]);
 
-  // Stored per novel. Older versions kept it in localStorage.
+  // Stored per novel.
   useEffect(() => {
     let cancelled = false;
     const load = async () => {
-      let saved = await getExtra(currentNovelId, 'chat');
-      if (saved === undefined) {
-        const keys = [`plotbunni_chat_messages_${currentNovelId}`, `plothare_chat_messages_${currentNovelId}`];
-        const old = keys.map((key) => localStorage.getItem(key)).find(Boolean);
-        saved = old ? savable(JSON.parse(old), t('ai_chat_modal_thinking_indicator')) : [];
-        if (old) await setExtra(currentNovelId, 'chat', saved);
-        keys.forEach((key) => localStorage.removeItem(key));
-      }
+      const saved = await loadChat(currentNovelId, t('ai_chat_modal_thinking_indicator'));
       if (cancelled) return;
       setChatMessages(saved);
       setIsHistoryLoaded(true);
@@ -136,6 +129,30 @@ export const AIChatModal = ({
   useEffect(() => {
     if (isHistoryLoaded && !isLoading) saveHistory(chatMessages);
   }, [chatMessages, isLoading, isHistoryLoaded, saveHistory]);
+
+  // The question is saved as soon as it is asked.
+  useEffect(() => {
+    if (isHistoryLoaded && isLoading) saveHistory(chatMessages);
+  }, [chatMessages.length, isLoading, isHistoryLoaded, saveHistory]);
+
+  // A reply cut off by leaving or reloading keeps what has arrived.
+  const unsaved = useRef(null);
+  unsaved.current = isHistoryLoaded && isLoading ? chatMessages : null;
+  useEffect(() => {
+    const save = () => { if (unsaved.current) saveHistory(unsaved.current); };
+    const onUnload = (event) => {
+      if (!unsaved.current) return;
+      save();
+      // The IndexedDB write is async: ask the user to wait instead of losing it.
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onUnload);
+    return () => {
+      window.removeEventListener('beforeunload', onUnload);
+      save();
+    };
+  }, [saveHistory]);
 
   useEffect(() => {
     const resolved = resolveEndpointForTask(TASK_KEYS.CHAT);
@@ -527,8 +544,6 @@ export const AIChatModal = ({
   const handleModalClose = () => {
     if (isLoading) {
       abortControllerRef.current?.abort();
-      // The modal unmounts before the save effect can run again.
-      if (isHistoryLoaded) saveHistory(chatMessages);
     }
     onClose();
   };

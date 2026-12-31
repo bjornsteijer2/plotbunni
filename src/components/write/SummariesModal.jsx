@@ -63,6 +63,7 @@ export const SummariesModal = ({ onClose }) => {
         if (controller.signal.aborted) break;
         if (!summary) throw new Error(t('summaries_empty_reply'));
         await saveSummary(scene.id, { summary, hash: textHash(scene.content) });
+        if (controller.signal.aborted) break;
         done += 1;
         setRun({ done, total: queue.length });
       } catch (error) {
@@ -71,7 +72,8 @@ export const SummariesModal = ({ onClose }) => {
         setErrors((prev) => [...prev, t('summaries_error', { sceneName: scene.name, errorMessage: error.message })]);
       }
     }
-    setIsRunning(false);
+    // A stopped run can end after a newer one has started.
+    if (controllerRef.current === controller) setIsRunning(false);
   };
 
   return (

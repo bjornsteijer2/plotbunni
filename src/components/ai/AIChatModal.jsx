@@ -64,7 +64,7 @@ export const AIChatModal = ({
 }) => {
   const { t } = useTranslation();
   const { systemPrompt, endpointProfiles, activeProfileId: globalActiveProfileId, taskSettings, TASK_KEYS, getActiveProfile, resolveEndpointForTask } = useSettings();
-  const { currentNovelId, actOrder, acts, chapters, scenes, concepts, synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone } = useData();
+  const { currentNovelId, summaries, actOrder, acts, chapters, scenes, concepts, synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone } = useData();
   const novelDetails = useMemo(
     () => ({ synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone }),
     [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone]
@@ -197,7 +197,7 @@ export const AIChatModal = ({
     }
 
     let contextStrategy;
-    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelDetails };
+    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries };
     let contextTargetData = {};
 
     const effectiveStartSceneId = selectedStartSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedStartSceneId;
@@ -291,7 +291,8 @@ export const AIChatModal = ({
                     chapters: filteredChapters,
                     scenes: filteredScenes,
                     concepts,
-                    novelDetails
+                    novelDetails,
+                    summaries
                 };
                 // If only one scene is effectively selected, use 'sceneText' strategy for more detail.
                 if (effectiveStartSceneId && effectiveStartSceneId === effectiveEndSceneId && scenesInRangeIds.length === 1) {
@@ -333,7 +334,7 @@ export const AIChatModal = ({
     });
     setInitialNovelContext(contextResult);
     setActuallySentNovelContextTokens(contextResult.estimatedTokens);
-  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, t]);
+  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, summaries, t]);
 
   const regenerateContextCallback = useCallback(async () => {
     if (!currentProfile || !actOrder || !acts || !chapters || !scenes || !concepts) {

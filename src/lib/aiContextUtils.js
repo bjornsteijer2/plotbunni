@@ -1,5 +1,6 @@
-import { tokenCount } from './utils';
-import { fitContext } from './fitContext';
+import { tokenCount } from './utils.js';
+import { fitContext } from './fitContext.js';
+import { contextTextFor } from './summaries.js';
 
 const SAFETY_BUFFER = 100; // Tokens reserved for safety, model variations, etc.
 
@@ -70,7 +71,10 @@ export const generateContextWithRetry = async ({
       // The outline alone does not say which scene a synopsis is wanted for.
       if (forSynopsis) parts.tail = describeSynopsisTarget(acts, chapters, scenes, targetChapterId, targetSceneId);
     } else if (strategy === 'sceneText') {
-      parts = buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      const build = (from) => buildSceneTextContext_L1(actOrder, acts, chapters, from, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      parts = build(scenes);
+      const shortened = summariseOlderScenes(parts, maxTokensForNovelDataContext, { actOrder, acts, chapters, scenes, summaries: baseData.summaries, targetSceneId });
+      if (shortened) parts = build(shortened);
     }
     const contextString = fitContext(parts, maxTokensForNovelDataContext, tokenCount);
     return { contextString, estimatedTokens: tokenCount(contextString), level: 1 };
@@ -86,6 +90,24 @@ export const generateContextWithRetry = async ({
 };
 
 // --- Helper functions to build context strings for Level 1 strategy ---
+
+// Oldest first, only as many as needed. The two scenes before the target stay in full.
+function summariseOlderScenes({ head = '', middle = '', tail = '' }, maxTokens, { actOrder, acts, chapters, scenes, summaries, targetSceneId }) {
+  if (!summaries) return null;
+  let excess = tokenCount(head + middle + tail) - maxTokens;
+  if (excess <= 0) return null;
+  const ids = actOrder.flatMap((actId) => (acts[actId]?.chapterOrder || []).flatMap((chapterId) => chapters[chapterId]?.sceneOrder || []));
+  const older = ids.slice(0, Math.max(0, ids.indexOf(targetSceneId) - 2));
+  const shortened = { ...scenes };
+  for (const id of older) {
+    if (excess <= 0) break;
+    const content = contextTextFor(scenes[id], summaries[id]);
+    if (!scenes[id] || content === (scenes[id].content || '')) continue;
+    excess -= tokenCount(scenes[id].content) - tokenCount(content);
+    shortened[id] = { ...scenes[id], content };
+  }
+  return shortened;
+}
 
 function buildNovelMetadataString(novelDetails) {
   if (!novelDetails) return "";

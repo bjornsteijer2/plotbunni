@@ -51,6 +51,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   const [writingStyle, setWritingStyle] = useState('');
   const [dailyGoal, setDailyGoal] = useState(0);
   const [wordLog, setWordLog] = useState(null);
+  const [summaries, setSummaries] = useState({});
+  const summariesRef = useRef(summaries);
+  summariesRef.current = summaries;
   // Change in words that did not come from typing, not yet in the log.
   const excludedWords = useRef(0);
   // Keyed by the scene object, so only a changed scene is counted again.
@@ -409,6 +412,24 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
 
   const wordsToday = wordLog?.date === today ? dailyProgress(wordLog, today, totalWords).written : 0;
 
+  // Summaries only help the AI context, so a failed read does not block the novel.
+  useEffect(() => {
+    let cancelled = false;
+    setSummaries({});
+    if (novelId) {
+      getExtra(novelId, 'summaries')
+        .then((stored) => { if (!cancelled && stored) setSummaries(stored); })
+        .catch((error) => console.error('DataContext: Failed to load summaries:', error));
+    }
+    return () => { cancelled = true; };
+  }, [novelId]);
+
+  const saveSummary = useCallback((sceneId, entry) => {
+    summariesRef.current = { ...summariesRef.current, [sceneId]: entry };
+    setSummaries(summariesRef.current);
+    return setExtra(novelId, 'summaries', summariesRef.current);
+  }, [novelId]);
+
   // --- Data Persistence ---
 
   const initializeDefaultNovelDataStructure = useCallback(() => {
@@ -602,6 +623,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     sceneWordCounts,
     totalWords,
     wordsToday,
+    summaries,
+    saveSummary,
     updateNovelDetails,
     concepts,
     addConcept,

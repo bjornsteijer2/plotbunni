@@ -6,13 +6,14 @@ import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { AINovelWriterModal } from '../ai/AINovelWriterModal';
 import { VersionHistoryModal } from './VersionHistoryModal';
 import { FindReplaceModal } from './FindReplaceModal';
+import { SummariesModal } from './SummariesModal';
 import { useToast } from '@/hooks/use-toast';
 import { locate, replaceSelection } from '@/lib/selection';
 import { flushSync } from 'react-dom';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine, ListCollapse } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -162,7 +163,7 @@ const AutoExpandingTextarea = React.forwardRef(({
     const popoverContentRef = useRef(null); // Ref for Popover content
     const [text, setText] = useState(initialValue || '');
     const [isEditingScene, setIsEditingScene] = useState(false); // New state for editing
-    const { updateScene, sceneWordCounts } = useData();
+    const { updateScene, sceneWordCounts, summaries } = useData();
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [isHistoryOpen, setIsHistoryOpen] = useState(false);
     const rewrite = useRewrite();
@@ -269,7 +270,7 @@ const AutoExpandingTextarea = React.forwardRef(({
 
         const contextResult = await generateContextWithRetry({
             strategy: 'sceneText',
-            baseData: { actOrder, acts, chapters, scenes: scenesData, concepts, novelDetails: novelDetailsForContext }, // Pass novelDetails object
+            baseData: { actOrder, acts, chapters, scenes: scenesData, concepts, novelDetails: novelDetailsForContext, summaries }, // Pass novelDetails object
             targetData: { targetChapterId: currentChapterId, targetSceneId: sceneId, currentSceneText: text },
             aiProfile: activeAIProfile,
             systemPromptText: systemPrompt,
@@ -439,7 +440,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
       acts, chapters, scenes, actOrder, concepts,
       updateAct, updateChapter, updateScene, // Added updateScene
       addChapterToAct, addSceneToChapter, 
-      sceneWordCounts,
+      sceneWordCounts, summaries,
       // Destructure all novel detail fields needed for AI context
       synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
     } = useData();
@@ -502,6 +503,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     const scenesRef = useRef(scenes);
     scenesRef.current = scenes;
     const [isFindOpen, setIsFindOpen] = useState(false);
+    const [isSummariesOpen, setIsSummariesOpen] = useState(false);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
     const scrolledToRef = useRef(null);
@@ -521,8 +523,8 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     }, [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle]);
 
     const novelDataForAI = useMemo(() => {
-        return { actOrder, acts, chapters, scenes, concepts, novelDetails }; // Pass the combined novelDetails
-    }, [actOrder, acts, chapters, scenes, concepts, novelDetails]);
+        return { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries }; // Pass the combined novelDetails
+    }, [actOrder, acts, chapters, scenes, concepts, novelDetails, summaries]);
 
     // Effect 1: Handles explicit navigation from props (e.g., from PlanView)
     useEffect(() => {
@@ -675,7 +677,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         // Use the combined novelDetails object directly
         const contextResult = await generateContextWithRetry({
             strategy: 'sceneText',
-            baseData: { actOrder, acts, chapters, scenes, concepts, novelDetails },
+            baseData: { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries },
             targetData: { targetChapterId: currentChapterId, targetSceneId: focusedSceneId, currentSceneText: scenes[focusedSceneId].content || '' },
             aiProfile: activeAIProfile,
             systemPromptText: systemPrompt,
@@ -834,6 +836,17 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                         title={t('write_view_ai_suggestion_tooltip')}
                     >
                         <WandSparkles className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
+                {showAiFeatures && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsSummariesOpen(true); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('summaries_title')}
+                    >
+                        <ListCollapse className="h-5 w-5 text-primary" />
                     </Button>
                 )}
                 {showAiFeatures && ( // AI Novel Writer always available
@@ -1016,6 +1029,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     {...focusedRewrite.modalProps}
                 />
             )}
+            {isSummariesOpen && <SummariesModal onClose={() => setIsSummariesOpen(false)} />}
             {isFindOpen && <FindReplaceModal onClose={() => setIsFindOpen(false)} />}
             {historySceneId && scenes[historySceneId] && (
                 <VersionHistoryModal

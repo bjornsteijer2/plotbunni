@@ -70,7 +70,7 @@ async function _idbSet(key, value) {
     transaction.oncomplete = () => resolve(request.result);
     transaction.onabort = transaction.onerror = () => {
       console.error(`Error setting item with key ${key}:`, transaction.error);
-      reject(transaction.error);
+      reject(transaction.error || new Error('The storage write was aborted.'));
     };
   });
 }
@@ -84,7 +84,7 @@ async function _idbDel(key) {
     transaction.oncomplete = () => resolve();
     transaction.onabort = transaction.onerror = () => {
       console.error(`Error deleting item with key ${key}:`, transaction.error);
-      reject(transaction.error);
+      reject(transaction.error || new Error('The storage write was aborted.'));
     };
   });
 }
@@ -98,8 +98,8 @@ async function updateMetadataList(update) {
     const request = store.get(NOVELS_METADATA_KEY);
     request.onsuccess = () => store.put(update(request.result || []), NOVELS_METADATA_KEY);
     transaction.oncomplete = () => resolve();
-    transaction.onerror = () => reject(transaction.error);
-    transaction.onabort = () => reject(transaction.error);
+    transaction.onerror = () => reject(transaction.error || new Error('Storage failed.'));
+    transaction.onabort = () => reject(transaction.error || new Error('The storage write was aborted.'));
   });
 }
 
@@ -112,6 +112,17 @@ async function updateMetadataList(update) {
  */
 function getNovelDataKey(novelId) {
   return `novel_data_${novelId}`;
+}
+
+// Per-novel records kept beside the novel data.
+export const EXTRA_KINDS = ['versions', 'chat', 'summaries'];
+
+export async function getExtra(novelId, kind) {
+  return await _idbGet(`${kind}_${novelId}`);
+}
+
+export async function setExtra(novelId, kind, value) {
+  await _idbSet(`${kind}_${novelId}`, value);
 }
 
 /**
@@ -239,6 +250,7 @@ export async function deleteNovel(novelId) {
   }
   // Delete novel data
   await _idbDel(getNovelDataKey(novelId));
+  for (const kind of EXTRA_KINDS) await _idbDel(`${kind}_${novelId}`);
 
   // Remove from metadata list
   await updateMetadataList(list => list.filter(meta => meta.id !== novelId));

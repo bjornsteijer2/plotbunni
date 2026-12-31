@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Label } from "@/components/ui/label"; // Label might still be used for other parts
@@ -53,6 +53,12 @@ const SettingsView = () => {
   const [isConfirmAiHordeGlobalOpen, setIsConfirmAiHordeGlobalOpen] = useState(false);
   // null | { taskKey: string } | { isSystem: true }
   const [promptManagerTarget, setPromptManagerTarget] = useState(null);
+
+  // null while unknown, or where the browser cannot tell (plain HTTP).
+  const [isStorageProtected, setIsStorageProtected] = useState(null);
+  useEffect(() => {
+    navigator.storage?.persisted?.().then(setIsStorageProtected).catch(() => {});
+  }, []);
 
   const handleEditClick = (profile) => {
     setProfileToEdit(profile);
@@ -150,6 +156,11 @@ const SettingsView = () => {
                   </div>
                 </CardContent>
               </Card>
+              {isStorageProtected !== null && (
+                <p className="text-sm text-muted-foreground">
+                  {t(isStorageProtected ? 'settings_storage_protected' : 'settings_storage_unprotected')}
+                </p>
+              )}
             </div>
           </TabsContent>
 

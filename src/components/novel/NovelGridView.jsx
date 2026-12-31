@@ -8,7 +8,7 @@ import ChangeLogModal from './ChangeLogModal';
 import SettingsView from '@/components/settings/SettingsView';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { Search, Rabbit, Sun, Moon, UploadCloud, Settings, Languages } from 'lucide-react'; // Add Languages icon
+import { Search, Rabbit, Sun, Moon, UploadCloud, Settings, Languages, Download, ArchiveRestore } from 'lucide-react'; // Add Languages icon
 import { useSettings } from '@/context/SettingsContext';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -40,6 +40,9 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import * as idb from '@/lib/indexedDb';
 import { saveAllNovelMetadata } from '@/lib/indexedDb';
 import { getDefaultConceptTemplates } from '@/data/models';
+import { buildBackup, parseBackup, backupDue } from '@/lib/backup';
+
+const LAST_BACKUP_KEY = 'plotbunni_last_backup';
 
 const NovelGridView = () => {
   const { t, i18n } = useTranslation(); // Initialize useTranslation
@@ -62,6 +65,14 @@ const NovelGridView = () => {
   const navigate = useNavigate();
   const { toast } = useToast();
   const fileInputRef = useRef(null);
+  const restoreInputRef = useRef(null);
+  // A first visit counts from now, so the reminder is not shown straight away.
+  const [lastBackup, setLastBackup] = useState(() => {
+    const stored = Number(localStorage.getItem(LAST_BACKUP_KEY));
+    if (stored) return stored;
+    localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
+    return Date.now();
+  });
 
   // Updated to use setLanguage from context
   const { themeMode, activeOsTheme, setThemeMode, language: currentLanguage, setLanguage } = useSettings();
@@ -308,6 +319,59 @@ const NovelGridView = () => {
     }
   };
 
+  const handleBackUp = async () => {
+    try {
+      const entries = [];
+      for (const meta of await idb.getAllNovelMetadata()) {
+        const data = await idb.getNovelData(meta.id);
+        if (!data) continue;
+        const extras = {};
+        for (const kind of idb.EXTRA_KINDS) {
+          const value = await idb.getExtra(meta.id, kind);
+          if (value !== undefined) extras[kind] = value;
+        }
+        entries.push({ name: meta.name, data, extras });
+      }
+      const url = URL.createObjectURL(new Blob([JSON.stringify(buildBackup(entries))], { type: 'application/json' }));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `plotbunni-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      localStorage.setItem(LAST_BACKUP_KEY, String(Date.now()));
+      setLastBackup(Date.now());
+    } catch (err) {
+      console.error("Error backing up:", err);
+      toast({ title: t('backup_failed_title'), description: err.message, variant: "destructive" });
+    }
+  };
+
+  // Restored novels are added as copies. All of them or none.
+  const handleRestore = async (event) => {
+    const file = event.target.files[0];
+    event.target.value = '';
+    if (!file) return;
+    const added = [];
+    try {
+      const entries = parseBackup(await file.text());
+      const names = new Set((await idb.getAllNovelMetadata()).map((meta) => meta.name));
+      for (const { name, data, extras } of entries) {
+        const meta = await idb.createNovel(names.has(name) ? t('restored_novel_name', { name }) : name);
+        added.push(meta.id);
+        await idb.saveNovelData(meta.id, { ...data, id: meta.id });
+        for (const kind of idb.EXTRA_KINDS) {
+          if (extras[kind] !== undefined) await idb.setExtra(meta.id, kind, extras[kind]);
+        }
+      }
+      toast({ title: t('restore_successful_title'), description: t('restore_successful_desc', { count: entries.length }) });
+    } catch (err) {
+      console.error("Error restoring backup:", err);
+      for (const id of added) await idb.deleteNovel(id).catch(console.error);
+      toast({ title: t('restore_failed_title'), description: err.message, variant: "destructive" });
+    }
+    fetchNovels();
+  };
+
   const filteredNovels = novels.filter(novel =>
     novel.name.toLowerCase().includes(searchTerm.toLowerCase())
   );
@@ -364,6 +428,20 @@ const NovelGridView = () => {
           <Button variant="ghost" size="icon" onClick={triggerFileUpload} className="ml-2" title={t('upload_novel_tooltip')}>
             <UploadCloud className="h-5 w-5" />
           </Button>
+          <Button variant="ghost" size="icon" onClick={handleBackUp} className="ml-2" title={t('backup_all_tooltip')}>
+            <Download className="h-5 w-5" />
+          </Button>
+          <input
+            type="file"
+            ref={restoreInputRef}
+            onChange={handleRestore}
+            accept=".json"
+            className="hidden"
+            data-testid="restore-input"
+          />
+          <Button variant="ghost" size="icon" onClick={() => restoreInputRef.current?.click()} className="ml-2" title={t('restore_backup_tooltip')}>
+            <ArchiveRestore className="h-5 w-5" />
+          </Button>
           <Button variant="ghost" size="icon" onClick={() => setIsSettingsModalOpen(true)} className="ml-2" title={t('settings_tooltip')}>
             <Settings className="h-5 w-5" />
           </Button>
@@ -389,6 +467,13 @@ const NovelGridView = () => {
         </div>
 
         {error && <p className="text-red-500 mb-4">{error}</p>}
+
+        {backupDue(lastBackup, novels, Date.now()) && (
+          <p className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted-foreground" role="status">
+            {t('backup_reminder')}
+            <Button variant="outline" size="sm" onClick={handleBackUp}>{t('backup_now_button')}</Button>
+          </p>
+        )}
 
         <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-4 md:gap-6">
           {filteredNovels.map(novel => (

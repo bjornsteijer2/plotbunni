@@ -7,13 +7,14 @@ import { AINovelWriterModal } from '../ai/AINovelWriterModal';
 import { VersionHistoryModal } from './VersionHistoryModal';
 import { FindReplaceModal } from './FindReplaceModal';
 import { SummariesModal } from './SummariesModal';
+import { ContinuityModal } from '../ai/ContinuityModal';
 import { useToast } from '@/hooks/use-toast';
 import { locate, replaceSelection } from '@/lib/selection';
 import { flushSync } from 'react-dom';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine, ListCollapse } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine, ListCollapse, SearchCheck } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -504,6 +505,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     scenesRef.current = scenes;
     const [isFindOpen, setIsFindOpen] = useState(false);
     const [isSummariesOpen, setIsSummariesOpen] = useState(false);
+    const [isContinuityOpen, setIsContinuityOpen] = useState(false);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
     const scrolledToRef = useRef(null);
@@ -849,6 +851,17 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                         <ListCollapse className="h-5 w-5 text-primary" />
                     </Button>
                 )}
+                {showAiFeatures && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsContinuityOpen(true); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('continuity_title')}
+                    >
+                        <SearchCheck className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
                 {showAiFeatures && ( // AI Novel Writer always available
                     <Button
                         variant="outline"
@@ -1029,6 +1042,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     {...focusedRewrite.modalProps}
                 />
             )}
+            {isContinuityOpen && <ContinuityModal initialSceneId={focusedSceneId} onClose={() => setIsContinuityOpen(false)} />}
             {isSummariesOpen && <SummariesModal onClose={() => setIsSummariesOpen(false)} />}
             {isFindOpen && <FindReplaceModal onClose={() => setIsFindOpen(false)} />}
             {historySceneId && scenes[historySceneId] && (

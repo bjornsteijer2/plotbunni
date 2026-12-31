@@ -47,6 +47,7 @@ const TASK_KEYS = {
   NOVEL_DESC: 'novelDescriptionWriting',
   CONCEPT_DESC: 'conceptDescriptionWriting', // New task key
   SUMMARY: 'sceneSummary',
+  CONTINUITY: 'continuityCheck',
 };
 
 const DEFAULT_AI_HORDE_SETTINGS = {
@@ -65,6 +66,7 @@ const DEFAULT_TASK_PROMPTS = {
   [TASK_KEYS.SCENE_TEXT]: "Write the full prose for the current scene, following its synopsis. Cover only the events in that synopsis; do not move on to later events. Continue naturally from the preceding scenes without repeating or recapping them. Match the established point of view, tense, tone and character voices. Show events through action and dialogue rather than summary. Output only the story text, with no title or commentary.",
   [TASK_KEYS.CHAT]: "Engage in a helpful conversation about the novel, offering ideas, answering questions, or discussing plot points.",
   [TASK_KEYS.SUMMARY]: "Summarise this scene in under 100 words: who is present, what happens and what changes. Output only the summary.",
+  [TASK_KEYS.CONTINUITY]: "List statements in the scene that contradict the concepts or earlier events. Reply with a JSON list of objects with quote, conflictsWith and explanation. Reply [] if there are none.",
   [TASK_KEYS.CONCEPT_DESC]: "Write a concise description of this concept in under 150 words. State concrete facts a writer needs for consistency: appearance or nature, personality or function, relationships and role in the story. Do not contradict existing concepts. Output only the description.",
   [TASK_KEYS.PLANNER_OUTLINE]:
     `Create a plot outline based on the novel synopsis provided. Use plain text, no markdown. Indent with 4 spaces per level: act (none), chapter (4), scene (8), scene synopsis (12). Number acts and chapters consecutively. Output only the outline, with no introduction or closing remarks.
@@ -148,6 +150,11 @@ const createDefaultTaskSettings = (defaultProfileId = null) => ({
   [TASK_KEYS.SUMMARY]: {
     profileId: defaultProfileId,
     prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.SUMMARY],
+    useAiHorde: false,
+  },
+  [TASK_KEYS.CONTINUITY]: {
+    profileId: defaultProfileId,
+    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.CONTINUITY],
     useAiHorde: false,
   }
 });

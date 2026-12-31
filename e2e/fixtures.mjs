@@ -5,7 +5,7 @@ export const BASE = process.env.E2E_URL || 'http://localhost:5173/';
 
 const sc = (id, content = '', more = {}) => ({ id, name: `Scene ${id}`, synopsis: `syn ${id}`, content, tags: [], context: [], autoUpdateContext: true, ...more });
 
-const makeNovel = (s1) => ({
+const makeNovel = ({ s1, s2, s3, s4 }) => ({
   novelName: 'E2E Novel', authorName: 'A', synopsis: 'S', pointOfView: 'first', genre: 'noir', timePeriod: '1920', targetAudience: 'adults', themes: 'loss', tone: 'dry',
   concepts: [
     { id: 'c1', name: 'Alice', aliases: [], tags: ['character'], description: 'hero', last_modified_date: '2026-01-02' },
@@ -14,13 +14,13 @@ const makeNovel = (s1) => ({
   conceptTemplates: [{ id: 'tpl1', name: 'My Template', templateData: { tags: ['mine'] } }],
   acts: { a1: { id: 'a1', name: 'Act One', chapterOrder: ['h1', 'h2'] } },
   chapters: { h1: { id: 'h1', name: 'Chapter One', sceneOrder: ['s1', 's2', 's3'] }, h2: { id: 'h2', name: 'Chapter Two', sceneOrder: ['s4'] } },
-  scenes: { s1: sc('s1', 'ORIGINAL', s1), s2: sc('s2', '', { context: ['c2'], autoUpdateContext: false }), s3: sc('s3'), s4: sc('s4') },
+  scenes: { s1: sc('s1', 'ORIGINAL', s1), s2: sc('s2', '', { context: ['c2'], autoUpdateContext: false, ...s2 }), s3: sc('s3', '', s3), s4: sc('s4', '', s4) },
   actOrder: ['a1'],
 });
 
 // Opens the app with the novel imported and selected. `reply(n)` is the text of the nth AI answer.
-export async function setup({ s1, reply = (n) => `Generated ${n}` } = {}) {
-  const novel = makeNovel(s1);
+export async function setup({ reply = (n) => `Generated ${n}`, ...scenes } = {}) {
+  const novel = makeNovel(scenes);
   const results = [];
   const check = (name, ok, extra = '') => { results.push(ok); console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${ok ? '' : extra}`); };
   const state = { calls: 0, delay: 700, empty: false, streamError: false, bodies: [] };

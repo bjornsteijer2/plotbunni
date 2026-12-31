@@ -215,7 +215,13 @@ export async function createNovel(novelName) {
   // Remove the creation/last_modified dates from the initialNovelData if they are meant to be purely managed by DataContext
   // or ensure createNovelData doesn't set them if they are not part of the DB schema for novel data itself.
   // For now, assuming createNovelData provides the correct structure for storage.
-  await _idbSet(getNovelDataKey(novelId), initialNovelData);
+  try {
+    await _idbSet(getNovelDataKey(novelId), initialNovelData);
+  } catch (error) {
+    // No entry without its text.
+    await updateMetadataList(list => list.filter(meta => meta.id !== novelId));
+    throw error;
+  }
 
   return newNovelMetadata;
 }

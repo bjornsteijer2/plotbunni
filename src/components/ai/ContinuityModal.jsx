@@ -51,11 +51,13 @@ export const ContinuityModal = ({ initialSceneId, onClose }) => {
         return text?.trim() ? `${nameOf(s)}: ${text.trim()}` : '';
       }).filter(Boolean);
       const maxOutputTokens = profile.maxOutputTokens || 1024;
-      const context = fitContext({
-        head: `CONCEPTS:\n${linked.join('\n')}\n\n`,
-        middle: `EARLIER EVENTS:\n${earlier.join('\n')}`,
-        tail: `\n\nSCENE TO CHECK (${nameOf(scene)}):\n${scene.content || ''}`,
-      }, (profile.contextLength || 4096) - maxOutputTokens - tokenCount(system) - tokenCount(prompt) - 100, tokenCount);
+      const head = `CONCEPTS:\n${linked.join('\n')}\n\n`;
+      const tail = `\n\nSCENE TO CHECK (${nameOf(scene)}):\n${scene.content || ''}`;
+      const budget = (profile.contextLength || 4096) - maxOutputTokens - tokenCount(system) - tokenCount(prompt) - 100;
+      // Only earlier events may be dropped: a cut concept or scene would read as "no contradictions".
+      const needed = tokenCount(head + tail);
+      if (needed > budget) throw new Error(t('ai_suggestion_modal_error_prompt_too_large_suffix', { tokens: needed, maxTokens: budget }));
+      const context = fitContext({ head, middle: `EARLIER EVENTS:\n${earlier.join('\n')}`, tail }, budget, tokenCount);
       const response = await fetch(profile.endpointUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${profile.apiToken || ''}` },

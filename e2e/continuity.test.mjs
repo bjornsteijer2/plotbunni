@@ -30,4 +30,15 @@ await step('plain-text', async () => {
   check('an empty list says none found', true);
 });
 
+await step('too-long', async () => {
+  await page.keyboard.press('Escape');
+  await page.getByText('Alice has blue eyes.').filter({ visible: true }).first().click();
+  await page.locator('textarea:visible').filter({ hasText: 'Alice has blue eyes.' }).first().fill('word '.repeat(15000));
+  await vis('button[title="Continuity check"]').click();
+  const calls = state.calls;
+  await run();
+  await dlg().getByRole('alert').waitFor({ timeout: 8000 });
+  check('a scene that does not fit is reported, not cut', state.calls === calls, `${calls} -> ${state.calls}`);
+});
+
 await finish();

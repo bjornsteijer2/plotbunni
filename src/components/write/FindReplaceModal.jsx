@@ -87,6 +87,8 @@ export const FindReplaceModal = ({ onClose }) => {
     });
     Object.values(conceptUpdates).forEach(updateConcept);
     Object.values(sceneUpdates).forEach((update) => updateScene(update, { typed: false }));
+    // Cleared, so a second press cannot replace what was left unticked.
+    setQuery('');
     setExcluded(new Set());
     setMessage(t('find_replace_done', { count: selected.length }));
   };

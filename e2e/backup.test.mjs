@@ -46,6 +46,15 @@ await step('failed-restore', async () => {
   await page.evaluate(() => { window.failSave = false; });
   check('an aborted write is reported and leaves nothing behind', (await names()).length === 0 && !(await keys()).some((k) => k.startsWith('chat_')), (await keys()).join());
 });
+await step('half-written-novel', async () => {
+  await page.reload();
+  await page.getByRole('button', { name: 'Restore from a backup' }).or(page.locator('button[title="Restore from a backup"]')).first().waitFor();
+  await page.evaluate(() => { window.failSave = 'novel_data_'; });
+  await restore(file);
+  await page.getByText('Restore failed', { exact: true }).first().waitFor();
+  await page.evaluate(() => { window.failSave = false; });
+  check('a novel whose text cannot be written is not listed', (await names()).length === 0, (await names()).join());
+});
 await step('restore', async () => {
   await restore(file);
   await page.locator('h2[title="E2E Novel"]').waitFor();

@@ -212,15 +212,12 @@ const NovelOverviewTab = () => {
     }
 
     const handler = setTimeout(async () => {
-      let novelNameUpdated = false;
-      let detailsUpdated = false;
 
       // Update novel name in metadata if changed
       if (localNovelName !== originalNovelName) {
         try {
           await updateNovelMetadata(novelId, { name: localNovelName });
           setOriginalNovelName(localNovelName); // Update original name after successful save
-          novelNameUpdated = true;
         } catch (error) {
           console.error("Error auto-saving novel name:", error);
           toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_name_desc'), variant: "destructive" });
@@ -252,19 +249,10 @@ const NovelOverviewTab = () => {
             tone: localTone,
             writingStyle: localWritingStyle,
           });
-          detailsUpdated = true;
         } catch (error) {
           console.error("Error auto-saving novel details:", error);
           toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_details_desc'), variant: "destructive" });
         }
-      }
-      
-      if (novelNameUpdated && detailsUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_name_details_desc') });
-      } else if (novelNameUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_name_desc') });
-      } else if (detailsUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_details_desc') });
       }
     }, 1500); // 1.5-second debounce
 
@@ -301,7 +289,6 @@ const NovelOverviewTab = () => {
           tone: localTone,
           writingStyle: localWritingStyle,
         });
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_image_desc') });
       } catch (error) {
         console.error("Error auto-saving cover image:", error);
         toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_image_desc'), variant: "destructive" });

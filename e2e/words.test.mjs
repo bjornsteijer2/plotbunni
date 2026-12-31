@@ -50,4 +50,13 @@ await step('goal', async () => {
   check('goal is shown and stored', await until((d) => d.dailyGoal === 500));
 });
 
+await step('ai-writer', async () => {
+  await vis('button[title="AI Novel Writer"]').click();
+  await dlg().getByRole('button', { name: /Start Writing/ }).click();
+  await dlg().getByText(/saved 3 of 3/).first().waitFor();
+  await dlg().getByRole('button', { name: 'Close' }).first().click();
+  await today(2);
+  check('words from the AI Novel Writer are not counted', true);
+});
+
 await finish();

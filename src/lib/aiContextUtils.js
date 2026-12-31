@@ -145,19 +145,16 @@ function buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts,
   let outline = buildNovelMetadataString(novelDetails);
 
   outline += "FULL NOVEL OUTLINE AND CONCEPTS:\n";
-  // For L1, trimDescription is false.
-  const conceptDetails = buildConceptDetails(concepts, false, scenes, targetChapterId, targetSceneId, acts, chapters);
+  const conceptDetails = buildConceptDetails(concepts, scenes, targetChapterId, targetSceneId, acts, chapters);
   if (conceptDetails.trim() !== "") {
     outline += conceptDetails + "\n\n";
   } else {
     // Add a newline if no concepts to separate from structural outline if metadata was present
     if (outline.startsWith("NOVEL DETAILS:")) outline += "\n";
   }
-  // For L1 novel outline, includeSynopses=true, includeSceneText=false.
-  // The other flags (focusPreviousChapterOnly, allPreviousChapterSynopses, currentChapterStructureOnly) are not relevant here.
   return {
     head: outline,
-    middle: buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, false, false, false, false),
+    middle: buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, false),
   };
 }
 
@@ -177,15 +174,14 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
   context += buildNovelMetadataString(novelDetails);
   
   context += "RELEVANT OUTLINE AND PRECEDING SCENES:\n";
-  // For L1 scene text, includeSynopses=true, includeSceneText=true.
   // This triggers the detailed L1 logic in buildStructuralOutline.
   // All preceding scenes will now have full text and synopsis.
   const head = context;
-  const middle = buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, true, false, false, false);
+  const middle = buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true);
   context = "";
   
-  // For L1, trimDescription is false. Concepts are moved after preceding scenes.
-  const conceptDetails = buildConceptDetails(concepts, false, scenes, targetChapterId, targetSceneId, acts, chapters);
+  // Concepts are moved after preceding scenes.
+  const conceptDetails = buildConceptDetails(concepts, scenes, targetChapterId, targetSceneId, acts, chapters);
   if (conceptDetails.trim() !== "") {
     context += "\n\n---\n\n"; // Separator before concepts
     context += conceptDetails;
@@ -210,7 +206,7 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
 }
 
 // --- Generic Helper Functions ---
-function buildConceptDetails(concepts, trimDescription = false, scenes = null, targetChapterId = null, targetSceneId = null, acts = null, chapters = null) {
+function buildConceptDetails(concepts, scenes = null, targetChapterId = null, targetSceneId = null, acts = null, chapters = null) {
   let relevantConceptIds = new Set();
   if (scenes && targetChapterId && chapters && acts) { // Context for scene text, try to be specific
     const currentChapter = chapters[targetChapterId];
@@ -269,8 +265,7 @@ function buildConceptDetails(concepts, trimDescription = false, scenes = null, t
           details += `    Aliases: ${concept.aliases.join(', ')}\n`;
         }
         if (concept.description) {
-          const desc = trimDescription ? concept.description.substring(0, 100) + (concept.description.length > 100 ? '...' : '') : concept.description;
-          details += `    Description: ${desc.replace(/\n/g, '\n      ')}\n`;
+          details += `    Description: ${concept.description.replace(/\n/g, '\n      ')}\n`;
         }
         details += "\n";
       });
@@ -284,14 +279,7 @@ function buildConceptDetails(concepts, trimDescription = false, scenes = null, t
 function buildStructuralOutline(
   actOrder, acts, chapters, scenes,
   targetChapterId, targetSceneId,
-  includeSynopses = true,
-  includeSceneText = false, 
-  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
-  focusPreviousChapterOnly = false, 
-  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
-  allPreviousChapterSynopses = false, 
-  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
-  currentChapterStructureOnly = false 
+  includeSceneText = false
 ) {
   let outline = "";
 
@@ -377,7 +365,7 @@ function buildStructuralOutline(
   }
 
   // Fallback for novelOutline strategy (or if includeSceneText is false, which means it's not L1 sceneText)
-  // This builds a general structural outline with synopses if requested.
+  // This builds a general structural outline with synopses.
   let processingCompletedOuter = false;
   for (const actId of actOrder) {
     if (processingCompletedOuter) break;
@@ -395,7 +383,7 @@ function buildStructuralOutline(
             const scene = scenes[sceneIdInOrder];
             if (!scene) continue;
             outline += `    Scene: ${scene.name || 'Unnamed Scene'}\n`;
-            if (includeSynopses && scene.synopsis) {
+            if (scene.synopsis) {
               outline += `      Synopsis: ${scene.synopsis.replace(/\n/g, '\n        ')}\n`;
             }
             // No full scene text in this general outline builder path

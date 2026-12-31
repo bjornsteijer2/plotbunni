@@ -5,11 +5,12 @@ import { useSettings } from '../../context/SettingsContext';
 import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { AINovelWriterModal } from '../ai/AINovelWriterModal';
 import { VersionHistoryModal } from './VersionHistoryModal';
+import { FindReplaceModal } from './FindReplaceModal';
 import { useToast } from '@/hooks/use-toast';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -434,6 +435,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
 
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [historySceneId, setHistorySceneId] = useState(null);
+    const [isFindOpen, setIsFindOpen] = useState(false);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
     const scrolledToRef = useRef(null);
@@ -710,6 +712,15 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             
             {/* AI Buttons - Floating Top-Right */}
             <div className="absolute top-4 right-4 z-10 flex items-center space-x-2">
+                <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsFindOpen(true); }}
+                    className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                    title={t('find_replace_title')}
+                >
+                    <Search className="h-5 w-5 text-primary" />
+                </Button>
                 {viewMode === 'focused' && focusedSceneId && (
                     <Button
                         variant="outline"
@@ -907,6 +918,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
                 />
             )}
+            {isFindOpen && <FindReplaceModal onClose={() => setIsFindOpen(false)} />}
             {historySceneId && scenes[historySceneId] && (
                 <VersionHistoryModal
                     sceneId={historySceneId}

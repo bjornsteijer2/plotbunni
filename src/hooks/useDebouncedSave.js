@@ -35,12 +35,15 @@ export const useDebouncedSave = (save, delay = 800) => {
       event.returnValue = '';
     };
     document.addEventListener('visibilitychange', onHide);
+    // Sent before something reads every scene at once, such as find and replace.
+    window.addEventListener('plotbunni-flush', flushNow);
     window.addEventListener('beforeunload', onUnload);
     // Browser Back unmounts the data store together with the editor: save while it is still there.
     window.addEventListener('popstate', flushNow, true);
     return () => {
       window.removeEventListener('popstate', flushNow, true);
       document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('plotbunni-flush', flushNow);
       window.removeEventListener('beforeunload', onUnload);
       flush();
     };

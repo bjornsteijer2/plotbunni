@@ -27,7 +27,7 @@ export const VersionHistoryModal = ({ sceneId, sceneName, onClose }) => {
       setError(t('version_snapshot_failed_desc'));
       return;
     }
-    updateScene({ id: sceneId, content: selected.text });
+    updateScene({ id: sceneId, content: selected.text }, { typed: false });
     onClose();
   };
 

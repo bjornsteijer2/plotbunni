@@ -301,6 +301,8 @@ const NovelGridView = () => {
         themes: importedData.themes || '',
         tone: importedData.tone || '',
         writingStyle: importedData.writingStyle || '',
+        dailyGoal: Number(importedData.dailyGoal) || 0,
+        wordLog: importedData.wordLog || null,
         conceptTemplates: importedData.conceptTemplates,
       };
       await idb.saveNovelData(newNovelMeta.id, novelDataToSave);

@@ -35,6 +35,10 @@ const NovelOverviewTab = () => {
     themes,
     tone,
     writingStyle,
+    dailyGoal,
+    wordLog,
+    totalWords,
+    wordsToday,
     updateNovelDetails, 
     currentNovelId: novelIdFromData,
     concepts,    // Added for export
@@ -337,6 +341,8 @@ const NovelOverviewTab = () => {
       themes: localThemes,
       tone: localTone,
       writingStyle: localWritingStyle,
+      dailyGoal,
+      wordLog,
       concepts,
       acts,
       chapters,
@@ -681,6 +687,20 @@ const NovelOverviewTab = () => {
           </div>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">{t('word_count_novel', { count: totalWords })}</p>
+          <p className="text-sm text-muted-foreground">
+            {dailyGoal ? t('words_today_of_goal', { count: wordsToday, goal: dailyGoal }) : t('words_today', { count: wordsToday })}
+          </p>
+          <Label htmlFor="daily-goal">{t('daily_goal_label')}</Label>
+          <Input
+            id="daily-goal"
+            type="number"
+            min="0"
+            value={dailyGoal || ''}
+            onChange={(e) => updateNovelDetails({ dailyGoal: Math.max(0, Math.floor(Number(e.target.value)) || 0) })}
+          />
+        </div>
         <Collapsible open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
           <CollapsibleTrigger asChild>
             <Button variant="ghost" className="w-full justify-start px-0 hover:bg-transparent">

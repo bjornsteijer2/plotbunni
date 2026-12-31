@@ -251,7 +251,7 @@ export const AINovelWriterModal = ({
         }
         await snapshotScenes([scene.id], 'ai-writer');
         if (controller.signal.aborted) break;
-        updateScene({ id: scene.id, content: text });
+        updateScene({ id: scene.id, content: text }, { typed: false });
         written.set(scene.id, text);
         setDoneCount(written.size);
       } catch (error) {

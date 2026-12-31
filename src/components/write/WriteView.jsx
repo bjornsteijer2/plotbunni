@@ -129,7 +129,7 @@ const AutoExpandingTextarea = React.forwardRef(({
     const popoverContentRef = useRef(null); // Ref for Popover content
     const [text, setText] = useState(initialValue || '');
     const [isEditingScene, setIsEditingScene] = useState(false); // New state for editing
-    const { updateScene } = useData();
+    const { updateScene, sceneWordCounts } = useData();
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [isHistoryOpen, setIsHistoryOpen] = useState(false);
     const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
@@ -255,7 +255,7 @@ const AutoExpandingTextarea = React.forwardRef(({
         if (!(await snapshotBeforeAccept(sceneId))) return false;
         setText(suggestion);
         savedRef.current = suggestion;
-        updateScene({ id: sceneId, content: suggestion });
+        updateScene({ id: sceneId, content: suggestion }, { typed: false });
         setIsAISuggestionModalOpen(false);
         return true;
     };
@@ -353,6 +353,7 @@ const AutoExpandingTextarea = React.forwardRef(({
                     {text ? <Markdown>{removeIndentation(text)}</Markdown> : <p className="text-muted-foreground italic">{placeholder || t('write_view_textarea_default_placeholder')}</p>}
                 </div>
             )}
+            <p className="mt-1 text-right text-xs text-muted-foreground">{t('word_count', { count: sceneWordCounts[sceneId] || 0 })}</p>
             {isAISuggestionModalOpen && aiSceneContext && (
                 <AISuggestionModal
                     isOpen={isAISuggestionModalOpen}
@@ -378,6 +379,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
       acts, chapters, scenes, actOrder, concepts,
       updateAct, updateChapter, updateScene, // Added updateScene
       addChapterToAct, addSceneToChapter, 
+      sceneWordCounts,
       // Destructure all novel detail fields needed for AI context
       synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
     } = useData();
@@ -628,7 +630,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         if (focusedSceneId && scenes[focusedSceneId]) {
             focusedAutosave.flush();
             if (!(await snapshotBeforeAccept(focusedSceneId))) return false;
-            updateScene({ id: focusedSceneId, content: suggestion });
+            updateScene({ id: focusedSceneId, content: suggestion }, { typed: false });
         }
         setIsFocusedAISuggestionModalOpen(false);
         return true;
@@ -796,6 +798,9 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                             inputClassName="text-2xl font-semibold w-full"
                                             tag="h3" // Renders as h3
                                         />
+                                        <p className="text-xs text-muted-foreground">
+                                            {t('write_view_chapter_word_count', { count: (chapter.sceneOrder || []).reduce((sum, id) => sum + (sceneWordCounts[id] || 0), 0) })}
+                                        </p>
                                     </CardHeader>
                                     <CardContent className="p-4">
                                         {chapter.sceneOrder && chapter.sceneOrder.map((sceneId, sceneIndex) => {

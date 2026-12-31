@@ -1,7 +1,8 @@
-import React, { createContext, useState, useContext, useEffect, useCallback, useRef } from 'react';
+import React, { createContext, useState, useContext, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createConcept, createAct, createChapter, createScene, createConceptTemplate, getDefaultConceptTemplates } from '@/data/models';
 import { getNovelData, saveNovelData, getExtra, setExtra } from '@/lib/indexedDb';
 import { addVersion } from '@/lib/versions';
+import { countWords, dailyProgress } from '@/lib/wordCount';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { moveOnto } from '@/lib/reorder';
@@ -48,6 +49,12 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   const [themes, setThemes] = useState('');
   const [tone, setTone] = useState('');
   const [writingStyle, setWritingStyle] = useState('');
+  const [dailyGoal, setDailyGoal] = useState(0);
+  const [wordLog, setWordLog] = useState(null);
+  // Change in words that did not come from typing, not yet in the log.
+  const excludedWords = useRef(0);
+  // Keyed by the scene object, so only a changed scene is counted again.
+  const countCache = useRef(new WeakMap());
   
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [currentNovelId, setCurrentNovelId] = useState(null); // Track the novelId for which data is loaded
@@ -70,6 +77,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     if (details.themes !== undefined) setThemes(details.themes);
     if (details.tone !== undefined) setTone(details.tone);
     if (details.writingStyle !== undefined) setWritingStyle(details.writingStyle);
+    if (details.dailyGoal !== undefined) setDailyGoal(details.dailyGoal);
     // Consider adding last_modified_date update here if these are major changes
   };
 
@@ -273,11 +281,16 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   };
 
 
-  const updateScene = (updatedSceneData) => { // Now expects the full scene object
+  // typed: false keeps the change out of today's word count.
+  const updateScene = (updatedSceneData, { typed = true } = {}) => { // Now expects the full scene object
     const sceneId = updatedSceneData.id;
     if (!sceneId) {
       console.error("updateScene requires a scene object with an id.");
       return;
+    }
+
+    if (!typed && updatedSceneData.content !== undefined) {
+      excludedWords.current += countWords(updatedSceneData.content) - countWords(scenesRef.current[sceneId]?.content);
     }
 
     setScenes(prev => {
@@ -379,6 +392,23 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     return result;
   }, [novelId]);
 
+  // --- Word counts ---
+  const sceneWordCounts = useMemo(() => Object.fromEntries(Object.entries(scenes).map(([id, scene]) => {
+    if (!countCache.current.has(scene)) countCache.current.set(scene, countWords(scene.content));
+    return [id, countCache.current.get(scene)];
+  })), [scenes]);
+  const totalWords = useMemo(() => Object.values(sceneWordCounts).reduce((sum, n) => sum + n, 0), [sceneWordCounts]);
+  const today = new Date().toLocaleDateString('sv'); // local YYYY-MM-DD
+
+  useEffect(() => {
+    if (!isDataLoaded || novelId !== currentNovelId) return;
+    const excluded = excludedWords.current;
+    excludedWords.current = 0;
+    setWordLog(log => dailyProgress(log, today, totalWords, excluded).log);
+  }, [totalWords, today, isDataLoaded, novelId, currentNovelId]);
+
+  const wordsToday = wordLog?.date === today ? dailyProgress(wordLog, today, totalWords).written : 0;
+
   // --- Data Persistence ---
 
   const initializeDefaultNovelDataStructure = useCallback(() => {
@@ -441,6 +471,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setThemes(loadedNovelData.themes || '');
           setTone(loadedNovelData.tone || '');
           setWritingStyle(loadedNovelData.writingStyle || '');
+          setDailyGoal(loadedNovelData.dailyGoal || 0);
+          setWordLog(loadedNovelData.wordLog || null);
+          excludedWords.current = 0;
           setConcepts(loadedNovelData.concepts !== undefined ? loadedNovelData.concepts : initialDefaultConcepts);
           setActs(loadedNovelData.acts || {});
           setChapters(loadedNovelData.chapters || {});
@@ -488,6 +521,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setThemes('');
           setTone('');
           setWritingStyle('');
+          setDailyGoal(0);
+          setWordLog(null);
+          excludedWords.current = 0;
           setConcepts(initialDefaultConcepts);
           setConceptTemplates(getDefaultConceptTemplates()); // Init templates for new novel
           initializeDefaultNovelDataStructure();
@@ -523,6 +559,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       themes,
       tone,
       writingStyle,
+      dailyGoal,
+      wordLog,
       concepts,
       acts,
       chapters,
@@ -538,7 +576,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
         setSaveFailed(true);
       });
       
-  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId, saveAttempt]);
+  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, dailyGoal, wordLog, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId, saveAttempt]);
 
   useEffect(() => {
     if (!saveFailed) return undefined;
@@ -559,6 +597,11 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     themes,
     tone,
     writingStyle,
+    dailyGoal,
+    wordLog,
+    sceneWordCounts,
+    totalWords,
+    wordsToday,
     updateNovelDetails,
     concepts,
     addConcept,

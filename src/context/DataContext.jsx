@@ -1,6 +1,8 @@
 import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
 import { createConcept, createAct, createChapter, createScene, createConceptTemplate, getDefaultConceptTemplates } from '@/data/models';
 import { getNovelData, saveNovelData } from '@/lib/indexedDb';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
 import { moveOnto } from '@/lib/reorder';
 
 const DataContext = createContext();
@@ -13,7 +15,19 @@ const initialDefaultConcepts = [ // Renamed to avoid conflict with 'concepts' st
   createConcept({ id: 'default-loc-1', name: 'Starting Village', tags: ['location'] }),
 ];
 
+// Stays on screen until storage works again.
+const StorageWarning = ({ message, onRetry }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="pointer-events-auto fixed inset-x-0 bottom-0 z-[100] flex flex-wrap items-center justify-center gap-3 bg-destructive p-3 text-sm text-destructive-foreground">
+      <span>{message}</span>
+      <Button variant="secondary" size="sm" onClick={onRetry}>{t('storage_retry')}</Button>
+    </div>
+  );
+};
+
 export const DataProvider = ({ children, novelId }) => { // Accept novelId as a prop
+  const { t } = useTranslation();
   // --- State ---
   const [concepts, setConcepts] = useState([]);
   const [acts, setActs] = useState({});
@@ -36,6 +50,10 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [currentNovelId, setCurrentNovelId] = useState(null); // Track the novelId for which data is loaded
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveAttempt, setSaveAttempt] = useState(0);
 
   // --- CRUD Operations (largely unchanged, operate on current state) ---
 
@@ -390,6 +408,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       }
 
       setIsDataLoaded(false);
+      setLoadFailed(false);
+      setSaveFailed(false);
       try {
         const loadedNovelData = await getNovelData(novelId);
         if (loadedNovelData) {
@@ -454,31 +474,19 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setConceptTemplates(getDefaultConceptTemplates()); // Init templates for new novel
           initializeDefaultNovelDataStructure();
         }
-      } catch (error) {
-        console.error(`DataContext: Failed to load data for novel ${novelId}:`, error);
-        setAuthorName('');
-        setSynopsis('');
-        setCoverImage(null);
-        setPointOfView('');
-        setGenre('');
-        setTimePeriod('');
-        setTargetAudience('');
-        setThemes('');
-        setTone('');
-        setWritingStyle('');
-        setConcepts(initialDefaultConcepts); // Fallback
-        setConceptTemplates(getDefaultConceptTemplates()); // Fallback templates
-        initializeDefaultNovelDataStructure(); // Fallback
-      } finally {
         setIsDataLoaded(true);
         setCurrentNovelId(novelId);
+      } catch (error) {
+        console.error(`DataContext: Failed to load data for novel ${novelId}:`, error);
+        // Leave the novel unloaded so nothing is saved over it.
+        setLoadFailed(true);
       }
     };
 
     if (novelId !== currentNovelId || !isDataLoaded) { // Load if novelId changed or not initially loaded
         loadDataForNovel();
     }
-  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure]);
+  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure, loadAttempt]);
 
   // Save data to IndexedDB on changes
   useEffect(() => {
@@ -506,9 +514,20 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       // last_saved_date: new Date().toISOString(), // This is handled by saveNovelData in indexedDb.js
     };
     saveNovelData(novelId, novelDataToSave)
-      .catch(error => console.error(`DataContext: Failed to save data for novel ${novelId}:`, error));
+      .then(() => setSaveFailed(false))
+      .catch(error => {
+        console.error(`DataContext: Failed to save data for novel ${novelId}:`, error);
+        setSaveFailed(true);
+      });
       
-  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId]);
+  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId, saveAttempt]);
+
+  useEffect(() => {
+    if (!saveFailed) return undefined;
+    const warn = (event) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saveFailed]);
 
 
   const value = {
@@ -801,7 +820,10 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   // This prevents child components from trying to access undefined data during async load
   return (
     <DataContext.Provider value={value}>
-      {(isDataLoaded && novelId === currentNovelId) || !novelId ? children : null}
+      {loadFailed ? (
+        <StorageWarning message={t('storage_load_failed')} onRetry={() => setLoadAttempt(n => n + 1)} />
+      ) : ((isDataLoaded && novelId === currentNovelId) || !novelId ? children : null)}
+      {saveFailed && <StorageWarning message={t('storage_save_failed')} onRetry={() => setSaveAttempt(n => n + 1)} />}
     </DataContext.Provider>
   );
 };

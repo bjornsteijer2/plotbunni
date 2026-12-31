@@ -216,7 +216,7 @@ To set up and run Plot Bunni locally:
     cd Plot Bunni
     ```
 
-3.  **Install dependencies:**
+3.  **Install dependencies** (needs Node.js 20.19 or later, or 22.12 or later):
     ```bash
     npm install
     ```

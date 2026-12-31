@@ -26,6 +26,8 @@ import { Progress } from "@/components/ui/progress"; // Added Progress
 import { useSettings } from '../../context/SettingsContext';
 import { tokenCount, removeIndentation } from '../../lib/utils'; // Added tokenCount and removeIndentation
 import { getSamplingParams } from '@/lib/samplingParams';
+import { readChatStream } from '@/lib/chatStream';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 import { autoGrow, keepScroll, clickedOffset, placeCaret } from '@/lib/autoGrow';
 
 export const AISuggestionModal = ({
@@ -53,6 +55,8 @@ export const AISuggestionModal = ({
   const [query, setQuery] = useState(initialQuery || '');
   const [aiResponse, setAiResponse] = useState('');
   const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState('');
+  const [isConfirmReplaceOpen, setIsConfirmReplaceOpen] = useState(false);
   const [activeTab, setActiveTab] = useState('suggestion');
   const abortControllerRef = useRef(null);
   const suggestionTextareaRef = useRef(null); // Added ref for suggestion textarea
@@ -104,6 +108,8 @@ export const AISuggestionModal = ({
     if (isOpen) {
       setQuery(initialQuery || '');
       setAiResponse('');
+      setErrorMessage('');
+      setIsConfirmReplaceOpen(false);
       setActiveTab('query');
       setPromptMode('scratch'); // Reset to default
       setIsSystemPromptOpen(false);
@@ -224,6 +230,7 @@ export const AISuggestionModal = ({
     let novelDataForAPI;
     let textToContinueWithForAPI;
     let shouldClearResponseInitially;
+    setErrorMessage('');
 
     if (isContinuationOfCurrentSuggestion) {
       if (!lastSuccessfulQuery && !lastSuccessfulEditableSystemPrompt && !lastSuccessfulEditableNovelData) {
@@ -231,7 +238,7 @@ export const AISuggestionModal = ({
         // but system prompt and novel data should ideally exist if a suggestion was made.
         // For robustness, check if all are effectively empty or rely on aiResponse content.
         // If aiResponse is also empty, this button shouldn't have been shown.
-        setAiResponse(prev => prev + t('ai_suggestion_modal_error_cannot_continue_context_not_found'));
+        setErrorMessage(t('ai_suggestion_modal_error_cannot_continue_context_not_found'));
         setIsLoading(false);
         return;
       }
@@ -256,7 +263,7 @@ export const AISuggestionModal = ({
 
     const endpointConfig = getActiveEndpointConfig();
     if (!endpointConfig) {
-      setAiResponse((shouldClearResponseInitially ? '' : aiResponse) + t('ai_suggestion_modal_error_endpoint_not_configured_suffix'));
+      setErrorMessage(t('ai_suggestion_modal_error_endpoint_not_configured_suffix'));
       setActiveTab('suggestion');
       setIsLoading(false);
       return;
@@ -270,8 +277,7 @@ export const AISuggestionModal = ({
     const tempTotalTokens = tempSystemPromptTokens + tempQueryTokens + tempNovelContextTokensValue + tempCurrentTextTokensValue;
 
     if (tempTotalTokens > maxContextTokensForPrompt) {
-      setAiResponse((shouldClearResponseInitially ? '' : aiResponse) +
-        t('ai_suggestion_modal_error_prompt_too_large_suffix', { tokens: tempTotalTokens, maxTokens: maxContextTokensForPrompt }));
+      setErrorMessage(t('ai_suggestion_modal_error_prompt_too_large_suffix', { tokens: tempTotalTokens, maxTokens: maxContextTokensForPrompt }));
       setActiveTab('suggestion');
       setIsLoading(false);
       return;
@@ -350,52 +356,13 @@ export const AISuggestionModal = ({
         throw new Error(t('ai_suggestion_modal_error_api_generic', { status: response.status, message: detailMessage }));
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      const processSSEChunk = (chunk) => {
-        const jsonData = chunk.substring('data: '.length).trim();
-        if (!jsonData || jsonData === '[DONE]') return;
-        try {
-          const parsed = JSON.parse(jsonData);
-          if (parsed.choices && parsed.choices[0]?.delta?.content) {
-            setAiResponse(prev => prev + parsed.choices[0].delta.content);
-          }
-        } catch (e) {
-          console.error('Error parsing stream JSON chunk:', e, jsonData);
-        }
-      };
-
-      const flushBuffer = () => {
-        // Normalize CRLF → LF so both \r\n\r\n and \n\n act as SSE separators
-        const normalized = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-        const events = normalized.split('\n\n');
-        for (const event of events) {
-          const trimmed = event.trim();
-          if (trimmed.startsWith('data: ')) processSSEChunk(trimmed);
-        }
-        buffer = '';
-      };
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) {
-          if (buffer.trim()) flushBuffer(); // flush any remaining data
-          break;
-        }
-        buffer += decoder.decode(value, { stream: true });
-        // Only flush complete SSE events (ending with \n\n or \r\n\r\n)
-        if (buffer.includes('\n\n') || buffer.includes('\r\n\r\n')) {
-          flushBuffer();
-        }
-      }
+      await readChatStream(response, (piece) => setAiResponse(prev => prev + piece));
     } catch (error) {
       if (error.name === 'AbortError') {
         setAiResponse(prev => prev + "\n\n"); // Keep newline for visual separation if aborted
       } else {
         console.error('Streaming error:', error);
-        setAiResponse(prev => prev + t('ai_suggestion_modal_error_generic_suffix', { message: error.message }));
+        setErrorMessage(t('ai_suggestion_modal_error_generic_suffix', { message: error.message }));
       }
     } finally {
       setIsLoading(false);
@@ -419,9 +386,18 @@ export const AISuggestionModal = ({
     handleGetSuggestion({ isContinuationOfCurrentSuggestion: true });
   };
 
-  const handleAccept = () => {
+  const acceptSuggestion = () => {
     onAccept(aiResponse);
     onClose();
+  };
+
+  const handleAccept = () => {
+    // A suggestion that does not contain the current text would replace it.
+    if (currentText?.trim() && !aiResponse.includes(currentText.trim())) {
+      setIsConfirmReplaceOpen(true);
+    } else {
+      acceptSuggestion();
+    }
   };
 
   const handleModalClose = () => {
@@ -702,6 +678,10 @@ export const AISuggestionModal = ({
                   )}
               </div>
 
+              {errorMessage && (
+                <p role="alert" className="px-2 pb-2 text-sm text-destructive whitespace-pre-wrap break-words">{errorMessage.trim()}</p>
+              )}
+
               {/* Response Area: Takes up available space and scrolls */}
               <div className="flex-grow overflow-y-auto p-2"> {/* Added p-2 for consistency */}
                 {isLoading && !aiResponse && (
@@ -801,11 +781,19 @@ export const AISuggestionModal = ({
           <Button variant="outline" onClick={handleModalClose} disabled={isLoading && abortControllerRef.current && !abortControllerRef.current.signal.aborted}>
             {t('cancel')}
           </Button>
-          <Button onClick={handleAccept} disabled={!aiResponse || isLoading || activeTab !== 'suggestion' || isEditingSuggestion}>
+          <Button onClick={handleAccept} disabled={!aiResponse.trim() || isLoading || activeTab !== 'suggestion' || isEditingSuggestion}>
             {t('ai_suggestion_modal_button_accept_suggestion')}
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmModal
+        open={isConfirmReplaceOpen}
+        onOpenChange={setIsConfirmReplaceOpen}
+        title={t('ai_suggestion_modal_replace_title')}
+        description={t('ai_suggestion_modal_replace_desc')}
+        confirmText={t('ai_suggestion_modal_replace_confirm')}
+        onConfirm={acceptSuggestion}
+      />
       {isFullscreenEditModalOpen && (
         <FullscreenTextareaEditModal
           isOpen={isFullscreenEditModalOpen}

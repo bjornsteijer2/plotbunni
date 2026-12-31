@@ -213,7 +213,7 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
         <AISuggestionModal
           isOpen={isAISuggestionModalOpen}
           onClose={() => setIsAISuggestionModalOpen(false)}
-          currentText={outlineText}
+          currentText={outlineText === EXAMPLE_OUTLINE ? '' : outlineText}
           initialQuery={taskSettings[TASK_KEYS.PLANNER_OUTLINE]?.prompt || t('import_outline_modal_ai_initial_query')}
           novelData={novelDataContextForAI}
           novelDataTokens={novelDataTokensForAI}

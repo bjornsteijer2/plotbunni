@@ -24,6 +24,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { generateContextWithRetry } from '../../lib/aiContextUtils'; // Added
 import { tokenCount } from '../../lib/utils'; // Added
 import { getSamplingParams } from '@/lib/samplingParams';
+import { readChatStream } from '@/lib/chatStream';
 
 // Constants
 const ROLLING_WINDOW_SIZE = 200;
@@ -202,32 +203,11 @@ export const AINovelWriterModal = ({
       throw new Error(`API Error: ${response.status} - ${await response.text()}`);
     }
 
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let text = '';
-    while (true) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const events = buffer.split('\n\n');
-      buffer = events.pop();
-      for (const event of events) {
-        const data = event.startsWith('data: ') ? event.slice(6).trim() : '';
-        if (!data || data === '[DONE]') continue;
-        try {
-          const chunk = JSON.parse(data).choices?.[0]?.delta?.content;
-          if (chunk) {
-            text += chunk;
-            setCurrentStreamingText(prev => (prev + chunk).slice(-ROLLING_WINDOW_SIZE));
-          }
-        } catch (e) {
-          console.error('Error parsing stream JSON chunk:', e, data);
-          addError(t('ai_novel_writer_error_parsing_chunk', { sceneName: scene.name }));
-        }
-      }
-    }
-    return text;
+    return readChatStream(
+      response,
+      (piece) => setCurrentStreamingText(prev => (prev + piece).slice(-ROLLING_WINDOW_SIZE)),
+      () => addError(t('ai_novel_writer_error_parsing_chunk', { sceneName: scene.name })),
+    );
   };
 
   const runGeneration = async () => {

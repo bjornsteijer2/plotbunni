@@ -66,10 +66,11 @@ async function _idbSet(key, value) {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
     const request = store.put(value, key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = (event) => {
-      console.error(`Error setting item with key ${key}:`, event.target.error);
-      reject(event.target.error);
+    // A write is only safe once the transaction commits: a full disk can abort it after put succeeds.
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = transaction.onerror = () => {
+      console.error(`Error setting item with key ${key}:`, transaction.error);
+      reject(transaction.error);
     };
   });
 }
@@ -79,11 +80,11 @@ async function _idbDel(key) {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.delete(key);
-    request.onsuccess = () => resolve();
-    request.onerror = (event) => {
-      console.error(`Error deleting item with key ${key}:`, event.target.error);
-      reject(event.target.error);
+    store.delete(key);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = transaction.onerror = () => {
+      console.error(`Error deleting item with key ${key}:`, transaction.error);
+      reject(transaction.error);
     };
   });
 }

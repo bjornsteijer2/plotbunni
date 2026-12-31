@@ -1,3 +1,4 @@
+import { readChatStream } from '@/lib/chatStream';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Markdown from 'react-markdown';
@@ -460,51 +461,12 @@ export const AIChatModal = ({
         throw new Error(`API Error: ${response.status} - ${errorText}`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let accumulatedResponse = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-            const eventString = buffer.substring(0, boundary);
-            buffer = buffer.substring(boundary + 2);
-            if (eventString.startsWith('data: ')) {
-                const jsonData = eventString.substring('data: '.length).trim();
-                if (jsonData === '[DONE]') break;
-                try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                        setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing stream JSON chunk:', e, jsonData); }
-            }
-            boundary = buffer.indexOf('\n\n');
-        }
-        // The line below was causing the ReferenceError and is redundant with the inner [DONE] check and outer `if (done) break;`
-        // if (eventString.startsWith('data: ') && jsonData === '[DONE]') break; 
-      }
-       if (buffer.startsWith('data: ')) { // Process any remaining data in the buffer after the main loop (e.g., if no \n\n at the very end)
-            const jsonData = buffer.substring('data: '.length).trim();
-            if (jsonData !== '[DONE]') {
-                 try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                         setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing final stream JSON chunk:', e, jsonData); }
-            }
-        }
+      await readChatStream(response, (piece) => {
+        accumulatedResponse += piece;
+        const content = accumulatedResponse;
+        setChatMessages(prev => prev.map(msg => msg.id === aiMessageId ? { ...msg, content } : msg));
+      });
     } catch (error) {
       const errorKey = error.name === 'AbortError' ? t('ai_chat_modal_chat_stopped') : t('ai_chat_modal_error_generic', { errorMessage: error.message });
       setChatMessages(prev => prev.map(msg => {
@@ -668,50 +630,12 @@ export const AIChatModal = ({
         throw new Error(`API Error: ${response.status} - ${errorText}`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let accumulatedResponse = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-            const eventString = buffer.substring(0, boundary);
-            buffer = buffer.substring(boundary + 2);
-            if (eventString.startsWith('data: ')) {
-                const jsonData = eventString.substring('data: '.length).trim();
-                if (jsonData === '[DONE]') break;
-                try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                        setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing stream JSON chunk:', e, jsonData); }
-            }
-            boundary = buffer.indexOf('\n\n');
-        }
-      }
-      
-      if (buffer.startsWith('data: ')) {
-            const jsonData = buffer.substring('data: '.length).trim();
-            if (jsonData !== '[DONE]') {
-                 try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                         setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing final stream JSON chunk:', e, jsonData); }
-            }
-        }
+      await readChatStream(response, (piece) => {
+        accumulatedResponse += piece;
+        const content = accumulatedResponse;
+        setChatMessages(prev => prev.map(msg => msg.id === aiMessageId ? { ...msg, content } : msg));
+      });
     } catch (error) {
       const errorKey = error.name === 'AbortError' ? t('ai_chat_modal_chat_stopped') : t('ai_chat_modal_error_generic', { errorMessage: error.message });
       setChatMessages(prev => prev.map(msg => {

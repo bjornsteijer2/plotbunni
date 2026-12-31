@@ -1,6 +1,11 @@
-import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
+import React, { createContext, useState, useContext, useEffect, useCallback, useRef, useMemo } from 'react';
 import { createConcept, createAct, createChapter, createScene, createConceptTemplate, getDefaultConceptTemplates } from '@/data/models';
-import { getNovelData, saveNovelData } from '@/lib/indexedDb';
+import { getNovelData, saveNovelData, getExtra, setExtra } from '@/lib/indexedDb';
+import { addVersion } from '@/lib/versions';
+import { countWords, dailyProgress } from '@/lib/wordCount';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button';
+import { moveOnto } from '@/lib/reorder';
 
 const DataContext = createContext();
 
@@ -12,7 +17,19 @@ const initialDefaultConcepts = [ // Renamed to avoid conflict with 'concepts' st
   createConcept({ id: 'default-loc-1', name: 'Starting Village', tags: ['location'] }),
 ];
 
+// Stays on screen until storage works again.
+const StorageWarning = ({ message, onRetry }) => {
+  const { t } = useTranslation();
+  return (
+    <div role="alert" className="pointer-events-auto fixed inset-x-0 bottom-0 z-[100] flex flex-wrap items-center justify-center gap-3 bg-destructive p-3 text-sm text-destructive-foreground">
+      <span>{message}</span>
+      <Button variant="secondary" size="sm" onClick={onRetry}>{t('storage_retry')}</Button>
+    </div>
+  );
+};
+
 export const DataProvider = ({ children, novelId }) => { // Accept novelId as a prop
+  const { t } = useTranslation();
   // --- State ---
   const [concepts, setConcepts] = useState([]);
   const [acts, setActs] = useState({});
@@ -31,9 +48,23 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   const [targetAudience, setTargetAudience] = useState('');
   const [themes, setThemes] = useState('');
   const [tone, setTone] = useState('');
+  const [writingStyle, setWritingStyle] = useState('');
+  const [dailyGoal, setDailyGoal] = useState(0);
+  const [wordLog, setWordLog] = useState(null);
+  const [summaries, setSummaries] = useState({});
+  const summariesRef = useRef(summaries);
+  summariesRef.current = summaries;
+  // Change in words that did not come from typing, not yet in the log.
+  const excludedWords = useRef(0);
+  // Keyed by the scene object, so only a changed scene is counted again.
+  const countCache = useRef(new WeakMap());
   
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [currentNovelId, setCurrentNovelId] = useState(null); // Track the novelId for which data is loaded
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [saveFailed, setSaveFailed] = useState(false);
+  const [saveAttempt, setSaveAttempt] = useState(0);
 
   // --- CRUD Operations (largely unchanged, operate on current state) ---
 
@@ -48,6 +79,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     if (details.targetAudience !== undefined) setTargetAudience(details.targetAudience);
     if (details.themes !== undefined) setThemes(details.themes);
     if (details.tone !== undefined) setTone(details.tone);
+    if (details.writingStyle !== undefined) setWritingStyle(details.writingStyle);
+    if (details.dailyGoal !== undefined) setDailyGoal(details.dailyGoal);
     // Consider adding last_modified_date update here if these are major changes
   };
 
@@ -223,14 +256,18 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     }
 
     const searchString = `${sceneData.name || ''} ${sceneData.synopsis || ''} ${(sceneData.tags || []).join(' ')}`.toLowerCase();
+    const content = sceneData.content || '';
+    // Prose is matched on whole words only, or short names would match inside other words.
+    const inContent = (term) => term.trim() !== ''
+      && new RegExp(`(?<![\\p{L}\\p{N}])${term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(content);
     const matchedConceptIds = new Set(sceneData.context || []); // Start with manually selected ones
 
-    if (searchString.trim()) {
+    if (searchString.trim() || content) {
       allConcepts.forEach(concept => {
         const conceptNameLower = concept.name.toLowerCase();
         const aliasesLower = (concept.aliases || []).map(a => a.toLowerCase());
 
-        if (searchString.includes(conceptNameLower)) {
+        if (searchString.includes(conceptNameLower) || [concept.name, ...(concept.aliases || [])].some(inContent)) {
           matchedConceptIds.add(concept.id);
         } else {
           for (const alias of aliasesLower) {
@@ -247,26 +284,49 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   };
 
 
-  const updateScene = (updatedSceneData) => { // Now expects the full scene object
+  // typed: false keeps the change out of today's word count.
+  const updateScene = (updatedSceneData, { typed = true } = {}) => { // Now expects the full scene object
     const sceneId = updatedSceneData.id;
     if (!sceneId) {
       console.error("updateScene requires a scene object with an id.");
       return;
     }
 
-    // Calculate context *before* updating state
-    const finalContext = calculateAutoContext(updatedSceneData, concepts);
+    if (!typed && updatedSceneData.content !== undefined) {
+      excludedWords.current += countWords(updatedSceneData.content) - countWords(scenesRef.current[sceneId]?.content);
+    }
 
-    setScenes(prev => ({
-      ...prev,
-      [sceneId]: { 
-        ...prev[sceneId], // Keep existing fields not being updated
-        ...updatedSceneData, // Apply updates from the form
-        context: finalContext, // Overwrite context with calculated one
-        last_modified_date: new Date().toISOString() 
-      }
-    }));
+    setScenes(prev => {
+      // Merge first: a partial update such as { id, content } must not drop linked concepts.
+      const merged = { ...prev[sceneId], ...updatedSceneData };
+      return {
+        ...prev,
+        [sceneId]: {
+          ...merged,
+          context: calculateAutoContext(merged, concepts),
+          last_modified_date: new Date().toISOString()
+        }
+      };
+    });
   };
+
+  // Drag and drop: move an act, chapter or scene onto a sibling or into another parent.
+  const dropAct = (actId, targetId) => {
+    setActOrder(prev => moveOnto({ root: prev }, actId, 'root', targetId).root || prev);
+  };
+
+  const dropInto = (setParents, orderKey) => (id, toParentId, targetId = null) => {
+    setParents(prev => {
+      const lists = Object.fromEntries(Object.entries(prev).map(([key, parent]) => [key, parent[orderKey] || []]));
+      const next = { ...prev };
+      Object.entries(moveOnto(lists, id, toParentId, targetId)).forEach(([key, order]) => {
+        next[key] = { ...prev[key], [orderKey]: order, last_modified_date: new Date().toISOString() };
+      });
+      return next;
+    });
+  };
+  const dropChapter = dropInto(setActs, 'chapterOrder');
+  const dropScene = dropInto(setChapters, 'sceneOrder');
   
   // Modify addSceneToChapter to use the auto-update logic
   const addSceneToChapter = (chapterId, sceneData) => {
@@ -318,6 +378,58 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     }));
   };
 
+  // Read at call time, so a long-running caller still sees the latest text.
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
+  const versionsQueue = useRef(Promise.resolve());
+
+  // Keeps the current text of the scenes. Rejects if it cannot be stored: do not overwrite then.
+  const snapshotScenes = useCallback((sceneIds, reason) => {
+    const result = versionsQueue.current.then(async () => {
+      const before = (await getExtra(novelId, 'versions')) || [];
+      const at = new Date().toISOString();
+      const after = sceneIds.reduce((list, sceneId) => addVersion(list, { sceneId, text: scenesRef.current[sceneId]?.content, reason, at }), before);
+      if (after !== before) await setExtra(novelId, 'versions', after);
+    });
+    versionsQueue.current = result.catch(() => {});
+    return result;
+  }, [novelId]);
+
+  // --- Word counts ---
+  const sceneWordCounts = useMemo(() => Object.fromEntries(Object.entries(scenes).map(([id, scene]) => {
+    if (!countCache.current.has(scene)) countCache.current.set(scene, countWords(scene.content));
+    return [id, countCache.current.get(scene)];
+  })), [scenes]);
+  const totalWords = useMemo(() => Object.values(sceneWordCounts).reduce((sum, n) => sum + n, 0), [sceneWordCounts]);
+  const today = new Date().toLocaleDateString('sv'); // local YYYY-MM-DD
+
+  useEffect(() => {
+    if (!isDataLoaded || novelId !== currentNovelId) return;
+    const excluded = excludedWords.current;
+    excludedWords.current = 0;
+    setWordLog(log => dailyProgress(log, today, totalWords, excluded).log);
+  }, [totalWords, today, isDataLoaded, novelId, currentNovelId]);
+
+  const wordsToday = wordLog?.date === today ? dailyProgress(wordLog, today, totalWords).written : 0;
+
+  // Summaries only help the AI context, so a failed read does not block the novel.
+  useEffect(() => {
+    let cancelled = false;
+    setSummaries({});
+    if (novelId) {
+      getExtra(novelId, 'summaries')
+        .then((stored) => { if (!cancelled && stored) setSummaries(stored); })
+        .catch((error) => console.error('DataContext: Failed to load summaries:', error));
+    }
+    return () => { cancelled = true; };
+  }, [novelId]);
+
+  const saveSummary = useCallback((sceneId, entry) => {
+    summariesRef.current = { ...summariesRef.current, [sceneId]: entry };
+    setSummaries(summariesRef.current);
+    return setExtra(novelId, 'summaries', summariesRef.current);
+  }, [novelId]);
+
   // --- Data Persistence ---
 
   const initializeDefaultNovelDataStructure = useCallback(() => {
@@ -365,6 +477,8 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       }
 
       setIsDataLoaded(false);
+      setLoadFailed(false);
+      setSaveFailed(false);
       try {
         const loadedNovelData = await getNovelData(novelId);
         if (loadedNovelData) {
@@ -377,6 +491,10 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setTargetAudience(loadedNovelData.targetAudience || '');
           setThemes(loadedNovelData.themes || '');
           setTone(loadedNovelData.tone || '');
+          setWritingStyle(loadedNovelData.writingStyle || '');
+          setDailyGoal(loadedNovelData.dailyGoal || 0);
+          setWordLog(loadedNovelData.wordLog || null);
+          excludedWords.current = 0;
           setConcepts(loadedNovelData.concepts !== undefined ? loadedNovelData.concepts : initialDefaultConcepts);
           setActs(loadedNovelData.acts || {});
           setChapters(loadedNovelData.chapters || {});
@@ -423,34 +541,27 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setTargetAudience('');
           setThemes('');
           setTone('');
+          setWritingStyle('');
+          setDailyGoal(0);
+          setWordLog(null);
+          excludedWords.current = 0;
           setConcepts(initialDefaultConcepts);
           setConceptTemplates(getDefaultConceptTemplates()); // Init templates for new novel
           initializeDefaultNovelDataStructure();
         }
-      } catch (error) {
-        console.error(`DataContext: Failed to load data for novel ${novelId}:`, error);
-        setAuthorName('');
-        setSynopsis('');
-        setCoverImage(null);
-        setPointOfView('');
-        setGenre('');
-        setTimePeriod('');
-        setTargetAudience('');
-        setThemes('');
-        setTone('');
-        setConcepts(initialDefaultConcepts); // Fallback
-        setConceptTemplates(getDefaultConceptTemplates()); // Fallback templates
-        initializeDefaultNovelDataStructure(); // Fallback
-      } finally {
         setIsDataLoaded(true);
         setCurrentNovelId(novelId);
+      } catch (error) {
+        console.error(`DataContext: Failed to load data for novel ${novelId}:`, error);
+        // Leave the novel unloaded so nothing is saved over it.
+        setLoadFailed(true);
       }
     };
 
     if (novelId !== currentNovelId || !isDataLoaded) { // Load if novelId changed or not initially loaded
         loadDataForNovel();
     }
-  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure]);
+  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure, loadAttempt]);
 
   // Save data to IndexedDB on changes
   useEffect(() => {
@@ -468,6 +579,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       targetAudience,
       themes,
       tone,
+      writingStyle,
+      dailyGoal,
+      wordLog,
       concepts,
       acts,
       chapters,
@@ -477,9 +591,20 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       // last_saved_date: new Date().toISOString(), // This is handled by saveNovelData in indexedDb.js
     };
     saveNovelData(novelId, novelDataToSave)
-      .catch(error => console.error(`DataContext: Failed to save data for novel ${novelId}:`, error));
+      .then(() => setSaveFailed(false))
+      .catch(error => {
+        console.error(`DataContext: Failed to save data for novel ${novelId}:`, error);
+        setSaveFailed(true);
+      });
       
-  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId]);
+  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, dailyGoal, wordLog, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId, saveAttempt]);
+
+  useEffect(() => {
+    if (!saveFailed) return undefined;
+    const warn = (event) => { event.preventDefault(); event.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [saveFailed]);
 
 
   const value = {
@@ -492,6 +617,14 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     targetAudience,
     themes,
     tone,
+    writingStyle,
+    dailyGoal,
+    wordLog,
+    sceneWordCounts,
+    totalWords,
+    wordsToday,
+    summaries,
+    saveSummary,
     updateNovelDetails,
     concepts,
     addConcept,
@@ -515,7 +648,11 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     updateChapterOrderInAct,
     addSceneToChapter,
     updateScene,
+    snapshotScenes,
     deleteScene,
+    dropAct,
+    dropChapter,
+    dropScene,
     updateSceneOrderInChapter,
     isDataLoaded, // Expose isDataLoaded for UI to show loading states if needed
     currentNovelId, // Expose currentNovelId for debugging or advanced conditional rendering
@@ -768,7 +905,10 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   // This prevents child components from trying to access undefined data during async load
   return (
     <DataContext.Provider value={value}>
-      {(isDataLoaded && novelId === currentNovelId) || !novelId ? children : null}
+      {loadFailed ? (
+        <StorageWarning message={t('storage_load_failed')} onRetry={() => setLoadAttempt(n => n + 1)} />
+      ) : ((isDataLoaded && novelId === currentNovelId) || !novelId ? children : null)}
+      {saveFailed && <StorageWarning message={t('storage_save_failed')} onRetry={() => setSaveAttempt(n => n + 1)} />}
     </DataContext.Provider>
   );
 };

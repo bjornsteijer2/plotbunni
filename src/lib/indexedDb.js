@@ -66,10 +66,11 @@ async function _idbSet(key, value) {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
     const request = store.put(value, key);
-    request.onsuccess = () => resolve(request.result);
-    request.onerror = (event) => {
-      console.error(`Error setting item with key ${key}:`, event.target.error);
-      reject(event.target.error);
+    // A write is only safe once the transaction commits: a full disk can abort it after put succeeds.
+    transaction.oncomplete = () => resolve(request.result);
+    transaction.onabort = transaction.onerror = () => {
+      console.error(`Error setting item with key ${key}:`, transaction.error);
+      reject(transaction.error || new Error('The storage write was aborted.'));
     };
   });
 }
@@ -79,12 +80,26 @@ async function _idbDel(key) {
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE_NAME, 'readwrite');
     const store = transaction.objectStore(STORE_NAME);
-    const request = store.delete(key);
-    request.onsuccess = () => resolve();
-    request.onerror = (event) => {
-      console.error(`Error deleting item with key ${key}:`, event.target.error);
-      reject(event.target.error);
+    store.delete(key);
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = transaction.onerror = () => {
+      console.error(`Error deleting item with key ${key}:`, transaction.error);
+      reject(transaction.error || new Error('The storage write was aborted.'));
     };
+  });
+}
+
+// Read and write the metadata list in one transaction, so concurrent saves can't drop each other's changes.
+async function updateMetadataList(update) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.get(NOVELS_METADATA_KEY);
+    request.onsuccess = () => store.put(update(request.result || []), NOVELS_METADATA_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error || new Error('Storage failed.'));
+    transaction.onabort = () => reject(transaction.error || new Error('The storage write was aborted.'));
   });
 }
 
@@ -97,6 +112,17 @@ async function _idbDel(key) {
  */
 function getNovelDataKey(novelId) {
   return `novel_data_${novelId}`;
+}
+
+// Per-novel records kept beside the novel data.
+export const EXTRA_KINDS = ['versions', 'chat', 'summaries'];
+
+export async function getExtra(novelId, kind) {
+  return await _idbGet(`${kind}_${novelId}`);
+}
+
+export async function setExtra(novelId, kind, value) {
+  await _idbSet(`${kind}_${novelId}`, value);
 }
 
 /**
@@ -148,21 +174,12 @@ export async function saveNovelData(novelId, novelData) {
 
   // Update lastModified, synopsis, and coverImage in metadata so the grid
   // view never needs to fetch full novel data just to display a card.
-  const metadataList = await getAllNovelMetadata();
-  const novelMetadataIndex = metadataList.findIndex(meta => meta.id === novelId);
-  if (novelMetadataIndex !== -1) {
-    metadataList[novelMetadataIndex] = {
-      ...metadataList[novelMetadataIndex],
-      lastModified: new Date().toISOString(),
-      synopsis: novelData.synopsis ?? metadataList[novelMetadataIndex].synopsis ?? '',
-      coverImage: novelData.coverImage !== undefined
-        ? novelData.coverImage
-        : (metadataList[novelMetadataIndex].coverImage ?? null),
-    };
-    await _idbSet(NOVELS_METADATA_KEY, metadataList);
-  } else {
-    console.warn(`saveNovelData: Metadata not found for novelId ${novelId} while trying to update metadata.`);
-  }
+  await updateMetadataList(list => list.map(meta => meta.id !== novelId ? meta : {
+    ...meta,
+    lastModified: new Date().toISOString(),
+    synopsis: novelData.synopsis ?? meta.synopsis ?? '',
+    coverImage: novelData.coverImage !== undefined ? novelData.coverImage : (meta.coverImage ?? null),
+  }));
 }
 
 /**
@@ -188,9 +205,7 @@ export async function createNovel(novelName) {
   };
 
   // Add to metadata list
-  const metadataList = await getAllNovelMetadata();
-  metadataList.push(newNovelMetadata);
-  await _idbSet(NOVELS_METADATA_KEY, metadataList);
+  await updateMetadataList(list => [...list, newNovelMetadata]);
 
   // Create initial empty data for the novel using the factory from models.js
   // This ensures all default fields, including new ones like authorName, synopsis, coverImage, are set.
@@ -200,7 +215,13 @@ export async function createNovel(novelName) {
   // Remove the creation/last_modified dates from the initialNovelData if they are meant to be purely managed by DataContext
   // or ensure createNovelData doesn't set them if they are not part of the DB schema for novel data itself.
   // For now, assuming createNovelData provides the correct structure for storage.
-  await _idbSet(getNovelDataKey(novelId), initialNovelData);
+  try {
+    await _idbSet(getNovelDataKey(novelId), initialNovelData);
+  } catch (error) {
+    // No entry without its text.
+    await updateMetadataList(list => list.filter(meta => meta.id !== novelId));
+    throw error;
+  }
 
   return newNovelMetadata;
 }
@@ -216,19 +237,11 @@ export async function updateNovelMetadata(novelId, metadataUpdates) {
     console.error("updateNovelMetadata: novelId is required.");
     return;
   }
-  const metadataList = await getAllNovelMetadata();
-  const novelMetadataIndex = metadataList.findIndex(meta => meta.id === novelId);
-
-  if (novelMetadataIndex !== -1) {
-    metadataList[novelMetadataIndex] = {
-      ...metadataList[novelMetadataIndex],
-      ...metadataUpdates,
-      lastModified: new Date().toISOString(), // Always update lastModified
-    };
-    await _idbSet(NOVELS_METADATA_KEY, metadataList);
-  } else {
-    console.warn(`updateNovelMetadata: Metadata not found for novelId ${novelId}.`);
-  }
+  await updateMetadataList(list => list.map(meta => meta.id !== novelId ? meta : {
+    ...meta,
+    ...metadataUpdates,
+    lastModified: new Date().toISOString(), // Always update lastModified
+  }));
 }
 
 /**
@@ -243,9 +256,8 @@ export async function deleteNovel(novelId) {
   }
   // Delete novel data
   await _idbDel(getNovelDataKey(novelId));
+  for (const kind of EXTRA_KINDS) await _idbDel(`${kind}_${novelId}`);
 
   // Remove from metadata list
-  let metadataList = await getAllNovelMetadata();
-  metadataList = metadataList.filter(meta => meta.id !== novelId);
-  await _idbSet(NOVELS_METADATA_KEY, metadataList);
+  await updateMetadataList(list => list.filter(meta => meta.id !== novelId));
 }

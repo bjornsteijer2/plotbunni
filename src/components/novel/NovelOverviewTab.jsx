@@ -16,6 +16,9 @@ import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { ExportModal } from './ExportModal';
 import { useSettings } from '../../context/SettingsContext';
 import { generateContextWithRetry } from '../../lib/aiContextUtils'; // Import generateContextWithRetry
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select';
+import ConfirmModal from '../ui/ConfirmModal';
+import { STYLE_EXAMPLES } from '../../data/styleExamples';
 
 
 const NovelOverviewTab = () => {
@@ -31,6 +34,11 @@ const NovelOverviewTab = () => {
     targetAudience,
     themes,
     tone,
+    writingStyle,
+    dailyGoal,
+    wordLog,
+    totalWords,
+    wordsToday,
     updateNovelDetails, 
     currentNovelId: novelIdFromData,
     concepts,    // Added for export
@@ -38,6 +46,7 @@ const NovelOverviewTab = () => {
     chapters,    // Added for export
     scenes,      // Added for export
     actOrder,
+    conceptTemplates,
     isDataLoaded
   } = useData();
   const novelId = currentNovelIdFromAppContext || novelIdFromData;
@@ -52,6 +61,8 @@ const NovelOverviewTab = () => {
   const [localTargetAudience, setLocalTargetAudience] = useState('');
   const [localThemes, setLocalThemes] = useState('');
   const [localTone, setLocalTone] = useState('');
+  const [localWritingStyle, setLocalWritingStyle] = useState('');
+  const [pendingStyle, setPendingStyle] = useState(null); // sample awaiting confirmation
   const [originalNovelName, setOriginalNovelName] = useState('');
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isDetailsOpen, setIsDetailsOpen] = useState(false); // For collapsible
@@ -86,6 +97,15 @@ const NovelOverviewTab = () => {
   const dropZoneRef = useRef(null);
   const isMounted = useRef(false);
 
+  const pickStyleExample = (id) => {
+    const sample = STYLE_EXAMPLES.find(s => s.id === id);
+    if (!sample) return;
+    // Never overwrite a passage the user wrote or edited without asking.
+    const isOwnText = localWritingStyle.trim() && !STYLE_EXAMPLES.some(s => s.text === localWritingStyle);
+    if (isOwnText) setPendingStyle(sample.text);
+    else setLocalWritingStyle(sample.text);
+  };
+
   const triggerFileUpload = () => {
     fileInputRef.current?.click();
   };
@@ -119,8 +139,9 @@ const NovelOverviewTab = () => {
     setLocalTargetAudience(targetAudience || '');
     setLocalThemes(themes || '');
     setLocalTone(tone || '');
+    setLocalWritingStyle(writingStyle || '');
     setAiSynopsisContext({ contextString: "", estimatedTokens: 0, level: 0, error: null }); // Reset AI context on novel change
-  }, [novelId, authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone]);
+  }, [novelId, authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle]);
 
   const handleImageUpload = (event) => {
     const file = event.target.files[0];
@@ -191,15 +212,12 @@ const NovelOverviewTab = () => {
     }
 
     const handler = setTimeout(async () => {
-      let novelNameUpdated = false;
-      let detailsUpdated = false;
 
       // Update novel name in metadata if changed
       if (localNovelName !== originalNovelName) {
         try {
           await updateNovelMetadata(novelId, { name: localNovelName });
           setOriginalNovelName(localNovelName); // Update original name after successful save
-          novelNameUpdated = true;
         } catch (error) {
           console.error("Error auto-saving novel name:", error);
           toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_name_desc'), variant: "destructive" });
@@ -215,7 +233,8 @@ const NovelOverviewTab = () => {
         localTimePeriod !== timePeriod ||
         localTargetAudience !== targetAudience ||
         localThemes !== themes ||
-        localTone !== tone
+        localTone !== tone ||
+        localWritingStyle !== writingStyle
       ) {
         try {
           updateNovelDetails({
@@ -228,20 +247,12 @@ const NovelOverviewTab = () => {
             targetAudience: localTargetAudience,
             themes: localThemes,
             tone: localTone,
+            writingStyle: localWritingStyle,
           });
-          detailsUpdated = true;
         } catch (error) {
           console.error("Error auto-saving novel details:", error);
           toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_details_desc'), variant: "destructive" });
         }
-      }
-      
-      if (novelNameUpdated && detailsUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_name_details_desc') });
-      } else if (novelNameUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_name_desc') });
-      } else if (detailsUpdated) {
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_details_desc') });
       }
     }, 1500); // 1.5-second debounce
 
@@ -249,9 +260,9 @@ const NovelOverviewTab = () => {
       clearTimeout(handler);
     };
   }, [
-    localNovelName, localAuthorName, localSynopsis, localPointOfView, localGenre, localTimePeriod, localTargetAudience, localThemes, localTone, 
+    localNovelName, localAuthorName, localSynopsis, localPointOfView, localGenre, localTimePeriod, localTargetAudience, localThemes, localTone, localWritingStyle,
     novelId, updateNovelDetails, updateNovelMetadata, toast, 
-    originalNovelName, authorName, synopsis, pointOfView, genre, timePeriod, targetAudience, themes, tone, 
+    originalNovelName, authorName, synopsis, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle,
     localCoverImage
   ]);
 
@@ -276,14 +287,14 @@ const NovelOverviewTab = () => {
           targetAudience: localTargetAudience,
           themes: localThemes,
           tone: localTone,
+          writingStyle: localWritingStyle,
         });
-        toast({ title: t('novel_overview_toast_autosaved_title'), description: t('novel_overview_toast_autosaved_image_desc') });
       } catch (error) {
         console.error("Error auto-saving cover image:", error);
         toast({ title: t('novel_overview_toast_error_title'), description: t('novel_overview_toast_error_autosave_image_desc'), variant: "destructive" });
       }
     }
-  }, [localCoverImage, novelId, updateNovelDetails, toast, localAuthorName, localSynopsis, localPointOfView, localGenre, localTimePeriod, localTargetAudience, localThemes, localTone, coverImage, t]);
+  }, [localCoverImage, novelId, updateNovelDetails, toast, localAuthorName, localSynopsis, localPointOfView, localGenre, localTimePeriod, localTargetAudience, localThemes, localTone, localWritingStyle, coverImage, t]);
 
   const downloadFile = ({ data, fileName, fileType }) => {
     const blob = new Blob([data], { type: fileType });
@@ -316,11 +327,15 @@ const NovelOverviewTab = () => {
       targetAudience: localTargetAudience,
       themes: localThemes,
       tone: localTone,
+      writingStyle: localWritingStyle,
+      dailyGoal,
+      wordLog,
       concepts,
       acts,
       chapters,
       scenes,
       actOrder,
+      conceptTemplates,
     };
     const fileName = `${localNovelName.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'novel'}.json`;
     downloadFile({
@@ -390,10 +405,6 @@ const NovelOverviewTab = () => {
     setIsAISuggestionModalOpen(true);
   };
 
-
-  if (!novelId) {
-    return <div className="p-4 text-muted-foreground">{t('novel_overview_no_novel_selected')}</div>;
-  }
 
   useEffect(() => {
     // Define tour steps dynamically based on screen size
@@ -583,6 +594,10 @@ const NovelOverviewTab = () => {
     setRunTour(true);
   };
 
+  if (!novelId) {
+    return <div className="p-4 text-muted-foreground">{t('novel_overview_no_novel_selected')}</div>;
+  }
+
   return (
     <ScrollArea className="h-[calc(100vh-4rem)]"> {/* Root ScrollArea like in PlanView */}
       <Joyride
@@ -659,6 +674,20 @@ const NovelOverviewTab = () => {
           </div>
         </div>
 
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">{t('word_count_novel', { count: totalWords })}</p>
+          <p className="text-sm text-muted-foreground">
+            {dailyGoal ? t('words_today_of_goal', { count: wordsToday, goal: dailyGoal }) : t('words_today', { count: wordsToday })}
+          </p>
+          <Label htmlFor="daily-goal">{t('daily_goal_label')}</Label>
+          <Input
+            id="daily-goal"
+            type="number"
+            min="0"
+            value={dailyGoal || ''}
+            onChange={(e) => updateNovelDetails({ dailyGoal: Math.max(0, Math.floor(Number(e.target.value)) || 0) })}
+          />
+        </div>
         <Collapsible open={isDetailsOpen} onOpenChange={setIsDetailsOpen}>
           <CollapsibleTrigger asChild>
             <Button variant="ghost" className="w-full justify-start px-0 hover:bg-transparent">
@@ -721,6 +750,35 @@ const NovelOverviewTab = () => {
                 onChange={(e) => setLocalTone(e.target.value)}
                 placeholder={t('novel_overview_placeholder_tone')}
                 rows={3}
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="writingStyle">{t('novel_overview_label_writing_style')}</Label>
+              <p className="text-sm text-muted-foreground">{t('novel_overview_writing_style_help')}</p>
+              <Select
+                value={STYLE_EXAMPLES.find(s => s.text === localWritingStyle)?.id || ''}
+                onValueChange={pickStyleExample}
+              >
+                <SelectTrigger aria-label={t('novel_overview_writing_style_pick')}>
+                  <SelectValue placeholder={t('novel_overview_writing_style_pick')} />
+                </SelectTrigger>
+                <SelectContent>
+                  {STYLE_EXAMPLES.map(s => <SelectItem key={s.id} value={s.id}>{s.label}</SelectItem>)}
+                </SelectContent>
+              </Select>
+              <Textarea
+                id="writingStyle"
+                value={localWritingStyle}
+                onChange={(e) => setLocalWritingStyle(e.target.value)}
+                placeholder={t('novel_overview_placeholder_writing_style')}
+                rows={6}
+              />
+              <ConfirmModal
+                open={pendingStyle !== null}
+                onOpenChange={(open) => !open && setPendingStyle(null)}
+                title={t('novel_overview_writing_style_replace_title')}
+                description={t('novel_overview_writing_style_replace_desc')}
+                onConfirm={() => { setLocalWritingStyle(pendingStyle); setPendingStyle(null); }}
               />
             </div>
           </CollapsibleContent>
@@ -842,7 +900,7 @@ const NovelOverviewTab = () => {
             novelName: localNovelName,
             authorName: localAuthorName,
             synopsis: localSynopsis,
-            // coverImage: localCoverImage, // Cover image not typically part of text exports
+            coverImage: localCoverImage, // used by EPUB only
             concepts,
             acts,
             chapters,

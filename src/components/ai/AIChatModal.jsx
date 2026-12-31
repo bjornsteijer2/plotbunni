@@ -1,3 +1,4 @@
+import { readChatStream } from '@/lib/chatStream';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import Markdown from 'react-markdown';
@@ -24,6 +25,10 @@ import { useSettings } from '../../context/SettingsContext';
 import { useData } from '../../context/DataContext';
 import { tokenCount, cn } from '../../lib/utils';
 import { generateContextWithRetry } from '../../lib/aiContextUtils';
+import { getSamplingParams } from '@/lib/samplingParams';
+import { getExtra, setExtra } from '@/lib/indexedDb';
+import { savable, toPayload } from '@/lib/chatHistory';
+import { useToast } from '@/hooks/use-toast';
 
 const DEFAULT_SCENE_OPTION_VALUE = "__default__";
 
@@ -59,16 +64,28 @@ export const AIChatModal = ({
 }) => {
   const { t } = useTranslation();
   const { systemPrompt, endpointProfiles, activeProfileId: globalActiveProfileId, taskSettings, TASK_KEYS, getActiveProfile, resolveEndpointForTask } = useSettings();
-  const { actOrder, acts, chapters, scenes, concepts, novelSynopsis } = useData();
+  const { currentNovelId, summaries, actOrder, acts, chapters, scenes, concepts, synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone } = useData();
+  const novelDetails = useMemo(
+    () => ({ synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone }),
+    [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone]
+  );
 
   const [isLoading, setIsLoading] = useState(false);
   const abortControllerRef = useRef(null);
+  const [isHistoryLoaded, setIsHistoryLoaded] = useState(false);
+  const { toast } = useToast();
   const [initialNovelContext, setInitialNovelContext] = useState({ contextString: "", estimatedTokens: 0, level: 0, error: null });
   const [currentProfile, setCurrentProfile] = useState(null);
   const [estimatedTotalTokensForDisplay, setEstimatedTotalTokensForDisplay] = useState(0); // For UI, uses full novel context & history
   const [actuallySentNovelContextTokens, setActuallySentNovelContextTokens] = useState(0); // For UI breakdown, actual sent novel context
   const [maxContextTokensForPrompt, setMaxContextTokensForPrompt] = useState(4096);
   const [tokenBreakdown, setTokenBreakdown] = useState({ system: 0, novelData: 0, chatHistory: 0, userInput: 0 });
+
+  // Global system prompt plus the chat task prompt from Settings.
+  const chatSystemPrompt = () => [
+    systemPrompt || t('ai_chat_modal_default_system_prompt'),
+    taskSettings[TASK_KEYS.CHAT]?.prompt,
+  ].filter(Boolean).join('\n\n');
   const [isMemoryDetailOpen, setIsMemoryDetailOpen] = useState(false);
   const chatAreaRef = useRef(null);
   const [isConfirmResetModalOpen, setIsConfirmResetModalOpen] = useState(false);
@@ -83,6 +100,42 @@ export const AIChatModal = ({
   const [sceneOptions, setSceneOptions] = useState([]);
   const [isRangeSelectorOpen, setIsRangeSelectorOpen] = useState(false);
 
+
+  const saveHistory = useCallback((messages) => {
+    setExtra(currentNovelId, 'chat', savable(messages, t('ai_chat_modal_thinking_indicator'))).catch((err) => {
+      console.error('Saving the chat failed:', err);
+      toast({ title: t('chat_save_failed_title'), description: err.message, variant: 'destructive' });
+    });
+  }, [currentNovelId, t, toast]);
+
+  // Stored per novel. Older versions kept it in localStorage.
+  useEffect(() => {
+    let cancelled = false;
+    const load = async () => {
+      let saved = await getExtra(currentNovelId, 'chat');
+      if (saved === undefined) {
+        const keys = [`plotbunni_chat_messages_${currentNovelId}`, `plothare_chat_messages_${currentNovelId}`];
+        const old = keys.map((key) => localStorage.getItem(key)).find(Boolean);
+        saved = old ? savable(JSON.parse(old), t('ai_chat_modal_thinking_indicator')) : [];
+        if (old) await setExtra(currentNovelId, 'chat', saved);
+        keys.forEach((key) => localStorage.removeItem(key));
+      }
+      if (cancelled) return;
+      setChatMessages(saved);
+      setIsHistoryLoaded(true);
+    };
+    // Not loaded means nothing is sent and nothing is saved over it.
+    load().catch((err) => {
+      console.error('Loading the chat failed:', err);
+      toast({ title: t('chat_load_failed_title'), description: err.message, variant: 'destructive' });
+    });
+    return () => { cancelled = true; };
+  }, [currentNovelId, setChatMessages, t, toast]);
+
+  // Saved when a reply is finished, not for each streamed piece.
+  useEffect(() => {
+    if (isHistoryLoaded && !isLoading) saveHistory(chatMessages);
+  }, [chatMessages, isLoading, isHistoryLoaded, saveHistory]);
 
   useEffect(() => {
     const resolved = resolveEndpointForTask(TASK_KEYS.CHAT);
@@ -144,7 +197,7 @@ export const AIChatModal = ({
     }
 
     let contextStrategy;
-    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelSynopsis };
+    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries };
     let contextTargetData = {};
 
     const effectiveStartSceneId = selectedStartSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedStartSceneId;
@@ -238,7 +291,8 @@ export const AIChatModal = ({
                     chapters: filteredChapters,
                     scenes: filteredScenes,
                     concepts,
-                    novelSynopsis
+                    novelDetails,
+                    summaries
                 };
                 // If only one scene is effectively selected, use 'sceneText' strategy for more detail.
                 if (effectiveStartSceneId && effectiveStartSceneId === effectiveEndSceneId && scenesInRangeIds.length === 1) {
@@ -280,7 +334,7 @@ export const AIChatModal = ({
     });
     setInitialNovelContext(contextResult);
     setActuallySentNovelContextTokens(contextResult.estimatedTokens);
-  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelSynopsis, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, t]);
+  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, summaries, t]);
 
   const regenerateContextCallback = useCallback(async () => {
     if (!currentProfile || !actOrder || !acts || !chapters || !scenes || !concepts) {
@@ -289,7 +343,7 @@ export const AIChatModal = ({
       return;
     }
     await generateInitialContext();
-  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelSynopsis, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, generateInitialContext, t]);
+  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, generateInitialContext, t]);
 
   useEffect(() => {
     if (isOpen && currentProfile) {
@@ -314,7 +368,7 @@ export const AIChatModal = ({
     const calculatedMaxPromptTokens = (contextLength || 4096) - (maxOutputTokens || 1024) - safetyBuffer;
     setMaxContextTokensForPrompt(calculatedMaxPromptTokens > 0 ? calculatedMaxPromptTokens : 200);
 
-    const systemPromptTokens = tokenCount(systemPrompt);
+    const systemPromptTokens = tokenCount(chatSystemPrompt());
     const idealNovelContextTokens = initialNovelContext.estimatedTokens || 0; // Size of full pre-truncated novel context
     const fullChatHistoryTokens = tokenCount(chatMessages.map(msg => msg.content).join('\n'));
     const userInputTokensVal = tokenCount(userInput);
@@ -329,11 +383,11 @@ export const AIChatModal = ({
     // For UI progress bar, show estimate with ideal novel context and full history
     setEstimatedTotalTokensForDisplay(systemPromptTokens + idealNovelContextTokens + fullChatHistoryTokens + userInputTokensVal);
 
-  }, [isOpen, currentProfile, systemPrompt, initialNovelContext, chatMessages, userInput, actuallySentNovelContextTokens]);
+  }, [isOpen, currentProfile, systemPrompt, taskSettings, initialNovelContext, chatMessages, userInput, actuallySentNovelContextTokens]);
 
 
   const handleSendMessage = async () => {
-    if (!userInput.trim() || isLoading) return;
+    if (!userInput.trim() || isLoading || !isHistoryLoaded) return;
 
     setIsLoading(true);
     abortControllerRef.current = new AbortController();
@@ -344,12 +398,12 @@ export const AIChatModal = ({
     const endpointConfig = currentProfile;
 
     if (!endpointConfig || !endpointConfig.endpointUrl) {
-      setChatMessages(prev => [...prev, { id: Date.now(), role: 'assistant', content: t('ai_chat_modal_error_endpoint_not_configured') }]);
+      setChatMessages(prev => [...prev, { id: Date.now(), role: 'assistant', content: t('ai_chat_modal_error_endpoint_not_configured'), error: t('ai_chat_modal_error_endpoint_not_configured') }]);
       setIsLoading(false);
       return;
     }
 
-    const baseSystemPrompt = systemPrompt || t('ai_chat_modal_default_system_prompt');
+    const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
     const currentUserInputTokens = tokenCount(currentInputContent);
     const fullChatHistoryTokens = tokenCount(currentChatHistory.map(msg => msg.content).join('\n'));
@@ -399,7 +453,8 @@ export const AIChatModal = ({
         setChatMessages(prev => [...prev, {
             id: Date.now(),
             role: 'assistant',
-            content: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt })
+            content: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt }),
+        error: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt })
         }]);
         setIsLoading(false);
         return;
@@ -415,11 +470,7 @@ export const AIChatModal = ({
     try {
       const messagesPayload = [];
       messagesPayload.push({ role: 'system', content: effectiveSystemPrompt });
-      currentChatHistory.forEach(msg => messagesPayload.push({ 
-        role: msg.role === 'ai' ? 'assistant' : msg.role, 
-        content: msg.content 
-      }));
-      messagesPayload.push({ role: newUserMessage.role, content: newUserMessage.content });
+      messagesPayload.push(...toPayload([...currentChatHistory, newUserMessage]));
       
       let lastRole = 'system';
       for (let i = 1; i < messagesPayload.length; i++) {
@@ -434,6 +485,7 @@ export const AIChatModal = ({
         messages: messagesPayload,
         stream: true,
         max_tokens: endpointConfig.maxOutputTokens,
+        ...getSamplingParams(endpointConfig),
       };
 
       const response = await fetch(endpointConfig.endpointUrl, { /* ... fetch options ... */
@@ -448,56 +500,19 @@ export const AIChatModal = ({
         throw new Error(`API Error: ${response.status} - ${errorText}`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let accumulatedResponse = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-            const eventString = buffer.substring(0, boundary);
-            buffer = buffer.substring(boundary + 2);
-            if (eventString.startsWith('data: ')) {
-                const jsonData = eventString.substring('data: '.length).trim();
-                if (jsonData === '[DONE]') break;
-                try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                        setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing stream JSON chunk:', e, jsonData); }
-            }
-            boundary = buffer.indexOf('\n\n');
-        }
-        // The line below was causing the ReferenceError and is redundant with the inner [DONE] check and outer `if (done) break;`
-        // if (eventString.startsWith('data: ') && jsonData === '[DONE]') break; 
-      }
-       if (buffer.startsWith('data: ')) { // Process any remaining data in the buffer after the main loop (e.g., if no \n\n at the very end)
-            const jsonData = buffer.substring('data: '.length).trim();
-            if (jsonData !== '[DONE]') {
-                 try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                         setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing final stream JSON chunk:', e, jsonData); }
-            }
-        }
+      await readChatStream(response, (piece) => {
+        accumulatedResponse += piece;
+        const content = accumulatedResponse;
+        setChatMessages(prev => prev.map(msg => msg.id === aiMessageId ? { ...msg, content } : msg));
+      });
     } catch (error) {
       const errorKey = error.name === 'AbortError' ? t('ai_chat_modal_chat_stopped') : t('ai_chat_modal_error_generic', { errorMessage: error.message });
       setChatMessages(prev => prev.map(msg => {
         if (msg.id === aiMessageId) {
-            return { ...msg, content: (msg.content === t('ai_chat_modal_thinking_indicator') ? '' : msg.content) + `\n\n--- ${errorKey} ---` };
+            const note = `\n\n--- ${errorKey} ---`;
+            // A stop is not a failure: the partial reply is kept without the note.
+            return { ...msg, content: (msg.content === t('ai_chat_modal_thinking_indicator') ? '' : msg.content) + note, error: note };
         }
         return msg;
       }));
@@ -510,7 +525,11 @@ export const AIChatModal = ({
   };
 
   const handleModalClose = () => {
-    if (isLoading && abortControllerRef.current) abortControllerRef.current.abort();
+    if (isLoading) {
+      abortControllerRef.current?.abort();
+      // The modal unmounts before the save effect can run again.
+      if (isHistoryLoaded) saveHistory(chatMessages);
+    }
     onClose();
   };
 
@@ -565,12 +584,12 @@ export const AIChatModal = ({
     const endpointConfig = currentProfile;
 
     if (!endpointConfig || !endpointConfig.endpointUrl) {
-      setChatMessages(prev => [...prev, { id: Date.now(), role: 'assistant', content: t('ai_chat_modal_error_endpoint_not_configured') }]);
+      setChatMessages(prev => [...prev, { id: Date.now(), role: 'assistant', content: t('ai_chat_modal_error_endpoint_not_configured'), error: t('ai_chat_modal_error_endpoint_not_configured') }]);
       setIsLoading(false);
       return;
     }
 
-    const baseSystemPrompt = systemPrompt || t('ai_chat_modal_default_system_prompt');
+    const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
     const fullChatHistoryTokens = tokenCount(updatedChatHistory.map(msg => msg.content).join('\n'));
 
@@ -619,7 +638,8 @@ export const AIChatModal = ({
         setChatMessages(prev => [...prev, {
             id: Date.now(),
             role: 'assistant',
-            content: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt })
+            content: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt }),
+        error: t('ai_chat_modal_error_prompt_too_large', { currentTokens: finalPayloadTokenEstimate, maxTokens: maxContextTokensForPrompt })
         }]);
         setIsLoading(false);
         return;
@@ -631,16 +651,14 @@ export const AIChatModal = ({
     try {
       const messagesPayload = [];
       messagesPayload.push({ role: 'system', content: effectiveSystemPrompt });
-      updatedChatHistory.forEach(msg => messagesPayload.push({ 
-        role: msg.role === 'ai' ? 'assistant' : msg.role, 
-        content: msg.content 
-      }));
+      messagesPayload.push(...toPayload(updatedChatHistory));
 
       const payload = {
         model: endpointConfig.modelName,
         messages: messagesPayload,
         stream: true,
         max_tokens: endpointConfig.maxOutputTokens,
+        ...getSamplingParams(endpointConfig),
       };
 
       const response = await fetch(endpointConfig.endpointUrl, {
@@ -655,55 +673,19 @@ export const AIChatModal = ({
         throw new Error(`API Error: ${response.status} - ${errorText}`);
       }
 
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
       let accumulatedResponse = "";
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-            const eventString = buffer.substring(0, boundary);
-            buffer = buffer.substring(boundary + 2);
-            if (eventString.startsWith('data: ')) {
-                const jsonData = eventString.substring('data: '.length).trim();
-                if (jsonData === '[DONE]') break;
-                try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                        setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing stream JSON chunk:', e, jsonData); }
-            }
-            boundary = buffer.indexOf('\n\n');
-        }
-      }
-      
-      if (buffer.startsWith('data: ')) {
-            const jsonData = buffer.substring('data: '.length).trim();
-            if (jsonData !== '[DONE]') {
-                 try {
-                    const parsed = JSON.parse(jsonData);
-                    if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                        accumulatedResponse += parsed.choices[0].delta.content;
-                         setChatMessages(prev => prev.map(msg => 
-                            msg.id === aiMessageId ? { ...msg, content: accumulatedResponse } : msg
-                        ));
-                    }
-                } catch (e) { console.error('Error parsing final stream JSON chunk:', e, jsonData); }
-            }
-        }
+      await readChatStream(response, (piece) => {
+        accumulatedResponse += piece;
+        const content = accumulatedResponse;
+        setChatMessages(prev => prev.map(msg => msg.id === aiMessageId ? { ...msg, content } : msg));
+      });
     } catch (error) {
       const errorKey = error.name === 'AbortError' ? t('ai_chat_modal_chat_stopped') : t('ai_chat_modal_error_generic', { errorMessage: error.message });
       setChatMessages(prev => prev.map(msg => {
         if (msg.id === aiMessageId) {
-            return { ...msg, content: (msg.content === t('ai_chat_modal_thinking_indicator') ? '' : msg.content) + `\n\n--- ${errorKey} ---` };
+            const note = `\n\n--- ${errorKey} ---`;
+            // A stop is not a failure: the partial reply is kept without the note.
+            return { ...msg, content: (msg.content === t('ai_chat_modal_thinking_indicator') ? '' : msg.content) + note, error: note };
         }
         return msg;
       }));

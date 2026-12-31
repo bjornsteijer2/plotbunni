@@ -1,4 +1,6 @@
-import { tokenCount } from './utils';
+import { tokenCount } from './utils.js';
+import { fitContext } from './fitContext.js';
+import { contextTextFor } from './summaries.js';
 
 const SAFETY_BUFFER = 100; // Tokens reserved for safety, model variations, etc.
 
@@ -26,7 +28,7 @@ export const generateContextWithRetry = async ({
   userQueryText,
 }) => {
   const { actOrder, acts, chapters, scenes: originalScenes, concepts, novelDetails, currentGeneratedContents } = baseData;
-  const { targetChapterId, targetSceneId, currentSceneText } = targetData;
+  const { targetChapterId, targetSceneId, currentSceneText, forSynopsis } = targetData;
 
   // Create effective scenes object by merging original scenes with currently generated content
   const scenes = { ...(originalScenes || {}) };
@@ -61,32 +63,21 @@ export const generateContextWithRetry = async ({
     };
   }
 
-  // --- Level 1: Full Context with Truncation ---
+  // --- Level 1: Full context, dropping the oldest outline text when over budget ---
   try {
-    let contextL1 = "";
+    let parts = {};
     if (strategy === 'novelOutline') {
-      contextL1 = buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts, targetChapterId, targetSceneId, novelDetails);
+      parts = buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts, targetChapterId, targetSceneId, novelDetails);
+      // The outline alone does not say which scene a synopsis is wanted for.
+      if (forSynopsis) parts.tail = describeSynopsisTarget(acts, chapters, scenes, targetChapterId, targetSceneId);
     } else if (strategy === 'sceneText') {
-      contextL1 = buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      const build = (from) => buildSceneTextContext_L1(actOrder, acts, chapters, from, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      parts = build(scenes);
+      const shortened = summariseOlderScenes(parts, maxTokensForNovelDataContext, { actOrder, acts, chapters, scenes, summaries: baseData.summaries, targetSceneId });
+      if (shortened) parts = build(shortened);
     }
-    let tokensL1 = tokenCount(contextL1);
-
-    if (tokensL1 <= maxTokensForNovelDataContext) {
-      return { contextString: contextL1, estimatedTokens: tokensL1, level: 1 };
-    }
-
-    // If too large, truncate from the beginning
-    console.log(`L1 context too large (${tokensL1} > ${maxTokensForNovelDataContext}). Truncating...`);
-    while (tokensL1 > maxTokensForNovelDataContext && contextL1.length > 0) {
-      const trimAmount = Math.max(100, Math.floor(contextL1.length * 0.1)); // Trim 10% or 100 chars
-      contextL1 = contextL1.substring(trimAmount);
-      tokensL1 = tokenCount(contextL1);
-    }
-
-    if (tokensL1 <= maxTokensForNovelDataContext) {
-      console.log(`L1 context after truncation: ${tokensL1} tokens.`);
-      return { contextString: contextL1, estimatedTokens: tokensL1, level: 1 };
-    }
+    const contextString = fitContext(parts, maxTokensForNovelDataContext, tokenCount);
+    return { contextString, estimatedTokens: tokenCount(contextString), level: 1 };
   } catch (e) {
     console.error("Error in Level 1 context generation:", e);
     return {
@@ -96,16 +87,27 @@ export const generateContextWithRetry = async ({
       error: `Error during context generation: ${e.message}`
     };
   }
-
-  return {
-    contextString: "Context too large, even after truncation.",
-    estimatedTokens: tokenCount("Context too large, even after truncation."),
-    level: -1,
-    error: "Context generation failed to fit within token limits after truncation."
-  };
 };
 
 // --- Helper functions to build context strings for Level 1 strategy ---
+
+// Oldest first, only as many as needed. The two scenes before the target stay in full.
+function summariseOlderScenes({ head = '', middle = '', tail = '' }, maxTokens, { actOrder, acts, chapters, scenes, summaries, targetSceneId }) {
+  if (!summaries) return null;
+  let excess = tokenCount(head + middle + tail) - maxTokens;
+  if (excess <= 0) return null;
+  const ids = actOrder.flatMap((actId) => (acts[actId]?.chapterOrder || []).flatMap((chapterId) => chapters[chapterId]?.sceneOrder || []));
+  const older = ids.slice(0, Math.max(0, ids.indexOf(targetSceneId) - 2));
+  const shortened = { ...scenes };
+  for (const id of older) {
+    if (excess <= 0) break;
+    const content = contextTextFor(scenes[id], summaries[id]);
+    if (!scenes[id] || content === (scenes[id].content || '')) continue;
+    excess -= tokenCount(scenes[id].content) - tokenCount(content);
+    shortened[id] = { ...scenes[id], content };
+  }
+  return shortened;
+}
 
 function buildNovelMetadataString(novelDetails) {
   if (!novelDetails) return "";
@@ -152,8 +154,21 @@ function buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts,
   }
   // For L1 novel outline, includeSynopses=true, includeSceneText=false.
   // The other flags (focusPreviousChapterOnly, allPreviousChapterSynopses, currentChapterStructureOnly) are not relevant here.
-  outline += buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, false, false, false, false);
-  return outline.trim();
+  return {
+    head: outline,
+    middle: buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, false, false, false, false),
+  };
+}
+
+function describeSynopsisTarget(acts, chapters, scenes, chapterId, sceneId) {
+  const chapter = chapters[chapterId];
+  if (!chapter) return "";
+  const act = Object.values(acts).find(a => a.chapterOrder?.includes(chapterId));
+  const where = `chapter "${chapter.name || 'Unnamed Chapter'}"${act ? ` of act "${act.name || 'Unnamed Act'}"` : ''}`;
+  const scene = scenes[sceneId];
+  return scene
+    ? `\n\nCURRENT SCENE: "${scene.name || 'Unnamed Scene'}" in ${where}.`
+    : `\n\nCURRENT SCENE: a new scene at the end of ${where}. It has no synopsis yet.`;
 }
 
 function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText) {
@@ -164,7 +179,9 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
   // For L1 scene text, includeSynopses=true, includeSceneText=true.
   // This triggers the detailed L1 logic in buildStructuralOutline.
   // All preceding scenes will now have full text and synopsis.
-  context += buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, true, false, false, false);
+  const head = context;
+  const middle = buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, true, false, false, false);
+  context = "";
   
   // For L1, trimDescription is false. Concepts are moved after preceding scenes.
   const conceptDetails = buildConceptDetails(concepts, false, scenes, targetChapterId, targetSceneId, acts, chapters);
@@ -174,14 +191,21 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
     context += "\n---\n"; // Separator after concepts
   }
   
+  if (novelDetails?.writingStyle?.trim()) {
+    // shortcut: a long passage would push the story out of the context, so only its start is sent.
+    context += `\n\nWRITING STYLE EXAMPLE (match its style only; keep this novel's own point of view, tense and setting; do not reuse its events, names or phrases):\n"""\n${novelDetails.writingStyle.trim().slice(0, 3000)}\n"""\n`;
+  }
+
   const currentChapter = chapters[targetChapterId];
   const currentScene = scenes[targetSceneId];
   if (currentScene && currentScene.synopsis) {
      context += `\n\nCURRENT SCENE TO WRITE (${currentScene.name || 'Unnamed Scene'}):\nSynopsis: ${currentScene.synopsis}\n`;
+  } else if (currentScene) {
+     context += `\n\nCURRENT SCENE TO WRITE (${currentScene.name || 'Unnamed Scene'}):\nSynopsis: (none; this scene follows on from the preceding ones)\n`;
   } else if (!targetSceneId && currentChapter) { // New scene
      context += `\n\nCURRENT SCENE TO WRITE (New scene in chapter: ${currentChapter.name || 'Unnamed Chapter'}):\n`;
   }
-  return context.trim();
+  return { head, middle, tail: context };
 }
 
 // --- Generic Helper Functions ---
@@ -231,11 +255,9 @@ function buildConceptDetails(concepts, trimDescription = false, scenes = null, t
                 autoDetectedConceptIds.add(concept.id);
               }
             });
-            // Update the scene.context array itself by merging auto-detected with existing manual ones
-            scene.context = Array.from(new Set([...(scene.context || []), ...autoDetectedConceptIds]));
+            autoDetectedConceptIds.forEach(id => conceptIdsForPromptFromThisScene.add(id));
           }
-          
-          // After potential auto-update, populate concepts for the prompt from the (possibly modified) scene.context
+
           if (scene.context && scene.context.length > 0) {
             scene.context.forEach(id => conceptIdsForPromptFromThisScene.add(id));
           }
@@ -367,7 +389,7 @@ function buildStructuralOutline(
     if (currentChapter) outline += `  Chapter: ${currentChapter.name || 'Unnamed Chapter'}\n`;
     const targetSceneObj = scenes[targetSceneId];
     if (targetSceneObj) {
-        outline += `    Scene: ${targetSceneObj.name || 'Unnamed Scene'} (This is the scene to write - its synopsis is part of the main query)\n`;
+        outline += `    Scene: ${targetSceneObj.name || 'Unnamed Scene'} (This is the scene to write - see CURRENT SCENE TO WRITE)\n`;
     } else {
         outline += `    Scene: (Target scene details not found - this is the scene to write)\n`;
     }

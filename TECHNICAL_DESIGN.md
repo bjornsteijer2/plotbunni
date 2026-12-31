@@ -499,34 +499,13 @@ The application now supports a multi-novel architecture with the following featu
     -   Saves all generated content in a batch upon successful completion of all scenes.
     -   If stopped by the user or interrupted, prompts via `ConfirmModal` to save any previously *completed* scenes. (The scene being actively written at the moment of interruption is not saved).
 
-## 6. Future TODOs / Post-MVP Roadmap
+## 6. Roadmap
 
-(This section can largely remain the same, as the refactor enables these features to be built per-novel rather than globally.)
-
-### 6.1. Core Functionality Enhancements
--   **Manuscript Writing Area (`Write` Tab)**: (Per novel) - Basic structure implemented. Data persistence for edits made in this tab is currently under review/to be finalized.
--   **Advanced Filtering/Sorting**: (For concepts within a novel)
--   **Plan Interface - Drag and Drop**: (Within a novel's plan)
--   **Concept Templates - User Management**: (Could be global or per-novel, TBD)
--   **Project Management (Settings Tab - now Novel Settings)**:
-    -   Functional novel renaming (already implemented in `NovelGridView`).
-    -   "Download Project" (download active novel data as JSON - implemented in `NovelOverviewTab.jsx`).
-    -   "Export" to Markdown/TXT with options (implemented in `NovelOverviewTab.jsx` via `ExportModal.jsx`).
-    -   "Import Novel" (upload and parse JSON to create/restore a novel).
-    -   Consider a global "Settings" distinct from per-novel settings.
--   **Search Debounce**: (For concept search within a novel).
--   **AI Integration (Beyond Mockup)**:
-    -   Replace mock AI calls in `AISuggestionModal` with actual API calls to a chosen AI service.
-    -   Implement robust error handling for AI API calls.
-    -   Enhance loading states and user feedback during AI interactions.
-    -   Allow configuration of AI provider/model (potentially via `SettingsContext.jsx`).
-    -   Expand the use of `AISuggestionModal` to other text fields (e.g., concept descriptions). (Already in `WriteView` for scene content).
--   **AI Novel Writer Enhancements**:
-    -   Option to resume an interrupted AI novel writing session.
-    -   More granular control (e.g., write specific chapter, skip scenes).
-    -   Allow user to review/edit each scene before AI proceeds to the next.
--   **UI/UX Refinements**: (General improvements across the app)
--   **Advanced Export Formats**: (e.g., PDF, DOCX, more customization options beyond current Markdown/TXT).
-
+Still open:
+-   Global settings distinct from per-novel settings (undecided).
+-   Exact, model-specific token counting (currently about 4 characters per token).
+-   Drag and drop on touch screens (the Move up / Move down menu covers this today).
+-   Markdown formatting in DOCX and PDF exports (text is exported as written).
+-   General UI/UX refinements.
 
 This roadmap provides a clear path for expanding Plotbunni beyond its current state.

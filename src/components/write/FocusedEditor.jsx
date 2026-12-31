@@ -1,4 +1,4 @@
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useCallback } from 'react';
 import { useSettings } from '../../context/SettingsContext'; // Added import
 import {
   MDXEditor,
@@ -21,11 +21,17 @@ import '@mdxeditor/editor/style.css';
 function FocusedEditor({ 
   markdown, 
   onChange, 
+  savedRef, // last text the parent saved from this editor
+  apiRef, // receives the editor methods, for reading the selection
   sceneName, 
   height = '400px', // Default fixed height
   placeholder = "Tell your story..." 
 }) {
   const editorRef = useRef(null);
+  const setEditor = useCallback((api) => {
+    editorRef.current = api;
+    if (apiRef) apiRef.current = api;
+  }, [apiRef]);
   const { themeMode, activeOsTheme } = useSettings(); // Get theme settings
 
   // Determine if dark theme is active
@@ -34,10 +40,13 @@ function FocusedEditor({
 
   // Update editor content if the markdown prop changes externally
   useEffect(() => {
+    // Skip our own edits coming back from autosave: newer keystrokes may already exist.
+    if (markdown === savedRef.current) return;
+    savedRef.current = markdown;
     if (editorRef.current && markdown !== editorRef.current.getMarkdown()) {
       editorRef.current.setMarkdown(markdown);
     }
-  }, [markdown]);
+  }, [markdown, savedRef]);
 
   return (
     <div className="focused-editor-container w-full flex flex-col" style={{ height }}>
@@ -48,7 +57,7 @@ function FocusedEditor({
       )}
       <div className="flex-grow overflow-hidden"> {/* This div will contain the editor and allow it to take remaining space */}
         <MDXEditor
-          ref={editorRef}
+          ref={setEditor}
           markdown={markdown || ''} // Use provided markdown or empty string
           onChange={onChange} // Propagate changes
           // List of plugins to enable features

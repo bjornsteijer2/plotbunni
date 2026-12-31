@@ -15,9 +15,41 @@ import { AIChatModal } from '@/components/ai/AIChatModal';
 import { useSettings } from '@/context/SettingsContext';
 
 
+// Native drag and drop. One MIME type per item kind: `dragover` can only see the types, not the ids.
+const DND = { act: 'application/x-plotbunni-act', chapter: 'application/x-plotbunni-chapter', scene: 'application/x-plotbunni-scene' };
+
+const dragSource = (kind, id, enabled) => (enabled ? {
+  draggable: true,
+  onDragStart: (e) => {
+    e.stopPropagation();
+    e.dataTransfer.setData(DND[kind], id);
+    e.dataTransfer.effectAllowed = 'move';
+  },
+} : {});
+
+// `handlers` maps an item kind to its drop action. Other kinds bubble to the parent target.
+const dropTarget = (handlers, enabled) => {
+  if (!enabled) return {};
+  const accepted = (e) => Object.keys(handlers).find(kind => e.dataTransfer.types.includes(DND[kind]));
+  return {
+    onDragOver: (e) => {
+      if (!accepted(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+    },
+    onDrop: (e) => {
+      const kind = accepted(e);
+      if (!kind) return;
+      e.preventDefault();
+      e.stopPropagation();
+      handlers[kind](e.dataTransfer.getData(DND[kind]));
+    },
+  };
+};
+
 const SceneCard = ({ scene, conceptsMap, chapterId, actId, onDeleteScene, showReorderControls, showDeleteControls, onMoveScene }) => {
   const { t } = useTranslation();
-  const { canMoveSceneUp, canMoveSceneDown } = useData();
+  const { canMoveSceneUp, canMoveSceneDown, dropScene } = useData();
   const [isSceneModalOpen, setIsSceneModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
 
@@ -38,7 +70,11 @@ const SceneCard = ({ scene, conceptsMap, chapterId, actId, onDeleteScene, showRe
         description={t('plan_view_scene_card_confirm_delete_description', { sceneName: scene.name })}
         onConfirm={confirmDelete}
       />
-      <Card className="mb-2 shadow-sm">
+      <Card
+        className={`mb-2 shadow-sm ${showReorderControls ? 'cursor-grab' : ''}`}
+        {...dragSource('scene', scene.id, showReorderControls)}
+        {...dropTarget({ scene: (id) => dropScene(id, chapterId, scene.id) }, showReorderControls)}
+      >
         <CardHeader className="p-3">
           <div className="flex justify-between items-center">
             <div className="flex items-center flex-grow min-w-0">
@@ -101,7 +137,7 @@ const SceneCard = ({ scene, conceptsMap, chapterId, actId, onDeleteScene, showRe
 
 const ChapterCard = ({ chapter, scenes, conceptsMap, actId, onDeleteChapter, onDeleteScene, onSwitchToWriteTab, showReorderControls, showDeleteControls, onMoveChapter, onMoveScene }) => {
   const { t } = useTranslation();
-  const { canMoveChapterUp, canMoveChapterDown } = useData();
+  const { canMoveChapterUp, canMoveChapterDown, dropChapter, dropScene } = useData();
   const [isSceneModalOpen, setIsSceneModalOpen] = useState(false);
   const [isChapterModalOpen, setIsChapterModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
@@ -125,7 +161,14 @@ const ChapterCard = ({ chapter, scenes, conceptsMap, actId, onDeleteChapter, onD
         description={t('plan_view_chapter_card_confirm_delete_description', { chapterName: chapter.name })}
         onConfirm={confirmDelete}
       />
-      <Card className="w-full sm:w-[calc(50%-1rem)] lg:w-[calc(33.333%-1rem)] shadow-md flex flex-col">
+      <Card
+        className={`w-full sm:w-[calc(50%-1rem)] lg:w-[calc(33.333%-1rem)] shadow-md flex flex-col ${showReorderControls ? 'cursor-grab' : ''}`}
+        {...dragSource('chapter', chapter.id, showReorderControls)}
+        {...dropTarget({
+          chapter: (id) => dropChapter(id, actId, chapter.id),
+          scene: (id) => dropScene(id, chapter.id),
+        }, showReorderControls)}
+      >
         <CardHeader className="p-4 border-b">
           <div className="flex justify-between items-center">
             <div className="flex items-center flex-grow min-w-0">
@@ -212,7 +255,7 @@ const ChapterCard = ({ chapter, scenes, conceptsMap, actId, onDeleteChapter, onD
 
 const ActSection = ({ act, chapters, scenes, conceptsMap, onDeleteAct, onDeleteChapter, onDeleteScene, onSwitchToWriteTab, showReorderControls, showDeleteControls, onMoveAct, onMoveChapter, onMoveScene }) => {
   const { t } = useTranslation();
-  const { canMoveActUp, canMoveActDown } = useData();
+  const { canMoveActUp, canMoveActDown, dropAct, dropChapter } = useData();
   const [isChapterModalOpen, setIsChapterModalOpen] = useState(false);
   const [isActModalOpen, setIsActModalOpen] = useState(false);
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
@@ -236,8 +279,18 @@ const ActSection = ({ act, chapters, scenes, conceptsMap, onDeleteAct, onDeleteC
         description={t('plan_view_act_section_confirm_delete_description', { actName: act.name })}
         onConfirm={confirmDelete}
       />
-      <div className="mb-6 w-full" style={{ minHeight: '200px' }}>
-        <div className="p-2 flex justify-between items-center">
+      <div
+        className="mb-6 w-full"
+        style={{ minHeight: '200px' }}
+        {...dropTarget({
+          act: (id) => dropAct(id, act.id),
+          chapter: (id) => dropChapter(id, act.id),
+        }, showReorderControls)}
+      >
+        <div
+          className={`p-2 flex justify-between items-center ${showReorderControls ? 'cursor-grab' : ''}`}
+          {...dragSource('act', act.id, showReorderControls)}
+        >
           <div className="flex items-center flex-grow min-w-0 flex-wrap"> {/* Added flex-wrap here */}
             {showReorderControls && (
               <DropdownMenu>
@@ -326,77 +379,14 @@ const PlanView = ({ onSwitchToWriteTab, novelId }) => {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isAIChatModalOpen, setIsAIChatModalOpen] = useState(false);
 
-  const getChatStorageKey = (type, id) => `plotbunni_chat_${type}_${id}`;
-  const getOldChatStorageKey = (type, id) => `plothare_chat_${type}_${id}`;
-
-  const [chatMessages, setChatMessages] = useState(() => {
-    if (!novelId) return [];
-    let savedMessages = localStorage.getItem(getChatStorageKey('messages', novelId));
-    if (!savedMessages) {
-      const oldMessages = localStorage.getItem(getOldChatStorageKey('messages', novelId));
-      if (oldMessages) {
-        savedMessages = oldMessages;
-        localStorage.setItem(getChatStorageKey('messages', novelId), oldMessages);
-        localStorage.removeItem(getOldChatStorageKey('messages', novelId));
-      }
-    }
-    return savedMessages ? JSON.parse(savedMessages) : [];
-  });
-
-  const [userInputInChatModal, setUserInputInChatModal] = useState(() => {
-    if (!novelId) return '';
-    let savedInput = localStorage.getItem(getChatStorageKey('input', novelId));
-    if (!savedInput) {
-      const oldInput = localStorage.getItem(getOldChatStorageKey('input', novelId));
-      if (oldInput) {
-        savedInput = oldInput;
-        localStorage.setItem(getChatStorageKey('input', novelId), oldInput);
-        localStorage.removeItem(getOldChatStorageKey('input', novelId));
-      }
-    }
-    return savedInput || '';
-  });
+  // The chat modal loads and saves the messages. Only the unsent input is kept here.
+  const [chatMessages, setChatMessages] = useState([]);
+  const inputKey = `plotbunni_chat_input_${novelId}`;
+  const [userInputInChatModal, setUserInputInChatModal] = useState(() => (novelId && localStorage.getItem(inputKey)) || '');
 
   useEffect(() => {
-    if (novelId) {
-      localStorage.setItem(getChatStorageKey('messages', novelId), JSON.stringify(chatMessages));
-    }
-  }, [chatMessages, novelId]);
-
-  useEffect(() => {
-    if (novelId) {
-      localStorage.setItem(getChatStorageKey('input', novelId), userInputInChatModal);
-    }
-  }, [userInputInChatModal, novelId]);
-  
-  useEffect(() => {
-    if (novelId) {
-      let savedMessages = localStorage.getItem(getChatStorageKey('messages', novelId));
-      if (!savedMessages) {
-        const oldMessages = localStorage.getItem(getOldChatStorageKey('messages', novelId));
-        if (oldMessages) {
-          savedMessages = oldMessages;
-          localStorage.setItem(getChatStorageKey('messages', novelId), oldMessages);
-          localStorage.removeItem(getOldChatStorageKey('messages', novelId));
-        }
-      }
-      setChatMessages(savedMessages ? JSON.parse(savedMessages) : []);
-
-      let savedInput = localStorage.getItem(getChatStorageKey('input', novelId));
-      if (!savedInput) {
-        const oldInput = localStorage.getItem(getOldChatStorageKey('input', novelId));
-        if (oldInput) {
-          savedInput = oldInput;
-          localStorage.setItem(getChatStorageKey('input', novelId), oldInput);
-          localStorage.removeItem(getOldChatStorageKey('input', novelId));
-        }
-      }
-      setUserInputInChatModal(savedInput || '');
-    } else {
-      setChatMessages([]);
-      setUserInputInChatModal('');
-    }
-  }, [novelId]);
+    if (novelId) localStorage.setItem(inputKey, userInputInChatModal);
+  }, [userInputInChatModal, novelId, inputKey]);
 
   const conceptsMap = concepts.reduce((acc, concept) => {
     acc[concept.id] = concept;
@@ -536,7 +526,6 @@ const PlanView = ({ onSwitchToWriteTab, novelId }) => {
         onResetChat={() => {
           setChatMessages([]);
           setUserInputInChatModal('');
-          // localStorage will be cleared by the useEffect hooks for chatMessages and userInputInChatModal
         }}
       />
       )} 

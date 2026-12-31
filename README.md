@@ -37,7 +37,7 @@ Plot Bunni offers a comprehensive suite of features for novelists:
 -   **Novel Overview (`NovelOverviewTab.jsx` - in Sidebar/Mobile Tab)**:
     -   Edit novel metadata: name, author, synopsis, cover image.
     -   "Download Project" button: Exports the full novel data (including plan, concepts, manuscript) as a single JSON file.
-    -   "Export Manuscript": Exports novel content in Markdown (.md) or Text (.txt) format with options for including a table of contents and headings.
+    -   "Export Manuscript": Exports novel content as Markdown (.md), Text (.txt), Word (.docx), PDF or a ZIP of Markdown files with options for including a table of contents and headings.
 -   **Settings (`SettingsView.jsx`)**:
     -   Global application settings.
     -   AI endpoint configuration and profile management.
@@ -82,7 +82,7 @@ Plot Bunni offers a comprehensive suite of features for novelists:
     -   Edit existing concepts (name, description, image, tags, aliases, custom fields based on template).
     -   Delete concepts (with confirmation, automatically removes references from linked scenes).
     -   Duplicate concepts.
--   **Search & Filter**: Quickly find concepts by name, tags, aliases, or description. (Filter UI present, full functionality TBD).
+-   **Search & Filter**: Quickly find concepts by name, tags, aliases, or description. Filter by tag; sort by date added, name or last modified.
 -   **Template System**:
     -   Utilizes novel-specific concept templates (e.g., Character, Location).
     -   `CreateConceptModal` allows choosing a template to pre-fill structure.
@@ -216,7 +216,7 @@ To set up and run Plot Bunni locally:
     cd Plot Bunni
     ```
 
-3.  **Install dependencies:**
+3.  **Install dependencies** (needs Node.js 20.19 or later, or 22.12 or later):
     ```bash
     npm install
     ```

@@ -1,12 +1,20 @@
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useData } from '../../context/DataContext';
 import { useSettings } from '../../context/SettingsContext';
 import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { AINovelWriterModal } from '../ai/AINovelWriterModal';
+import { VersionHistoryModal } from './VersionHistoryModal';
+import { FindReplaceModal } from './FindReplaceModal';
+import { SummariesModal } from './SummariesModal';
+import { ContinuityModal } from '../ai/ContinuityModal';
+import { useToast } from '@/hooks/use-toast';
+import { locate, replaceSelection } from '@/lib/selection';
+import { flushSync } from 'react-dom';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus } from 'lucide-react'; // Added BookText, Focus
+import { useDebouncedSave } from '@/hooks/useDebouncedSave';
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine, ListCollapse, SearchCheck } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -18,6 +26,7 @@ import { ScrollArea } from '../ui/scroll-area';
 import { Card, CardContent, CardHeader } from '../ui/card';
 import { generateContextWithRetry } from '../../lib/aiContextUtils';
 import { removeIndentation } from '../../lib/utils';
+import { autoGrow, keepScroll, clickedOffset, placeCaret } from '../../lib/autoGrow';
 import ChapterFormModal from '../plan/ChapterFormModal'; // Import ChapterFormModal
 import SceneFormModal from '../plan/SceneFormModal'; // Import SceneFormModal
 
@@ -84,6 +93,54 @@ const EditableTitle = ({ initialValue, onSave, placeholder, className, inputClas
     );
 };
 
+// Keeps the current text before a suggestion replaces it. False means: leave the scene alone.
+const useSnapshotBeforeAccept = () => {
+    const { t } = useTranslation();
+    const { snapshotScenes } = useData();
+    const { toast } = useToast();
+    return async (sceneId) => {
+        try {
+            await snapshotScenes([sceneId], 'ai-accept');
+            return true;
+        } catch (err) {
+            console.error('Snapshot before accept failed:', err);
+            toast({ title: t('version_snapshot_failed_title'), description: t('version_snapshot_failed_desc'), variant: 'destructive' });
+            return false;
+        }
+    };
+};
+
+// { start, end, full } of the passage being rewritten; `full` detects edits made meanwhile.
+const useRewrite = () => {
+    const { t } = useTranslation();
+    const { toast } = useToast();
+    const [selection, setSelection] = useState(null);
+    return {
+        selection,
+        clear: () => setSelection(null),
+        // False, with a message, when there is no usable passage.
+        start: (full, range) => {
+            if (!range || !full.slice(range.start, range.end).trim()) {
+                toast({ title: t('rewrite_select_first_title'), description: t('rewrite_select_first_desc'), variant: 'destructive' });
+                return false;
+            }
+            setSelection({ ...range, full });
+            return true;
+        },
+        // The whole new text, or null if the scene changed since the passage was taken.
+        apply: (current, suggestion) => {
+            if (current === selection.full) return replaceSelection(current, selection.start, selection.end, suggestion);
+            toast({ title: t('rewrite_changed_title'), description: t('rewrite_changed_desc'), variant: 'destructive' });
+            return null;
+        },
+        modalProps: selection && {
+            selectionMode: true,
+            currentText: selection.full.slice(selection.start, selection.end),
+            initialQuery: t('rewrite_default_query'),
+        },
+    };
+};
+
 // Helper component for auto-expanding textarea, now forwarding refs
 const AutoExpandingTextarea = React.forwardRef(({
     sceneId,
@@ -107,7 +164,10 @@ const AutoExpandingTextarea = React.forwardRef(({
     const popoverContentRef = useRef(null); // Ref for Popover content
     const [text, setText] = useState(initialValue || '');
     const [isEditingScene, setIsEditingScene] = useState(false); // New state for editing
-    const { updateScene, scenes: scenesFromHook } = useData(); // scenesFromHook to differentiate
+    const { updateScene, sceneWordCounts, summaries } = useData();
+    const snapshotBeforeAccept = useSnapshotBeforeAccept();
+    const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+    const rewrite = useRewrite();
     const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
     const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
     const [aiSceneContext, setAiSceneContext] = useState({
@@ -117,29 +177,38 @@ const AutoExpandingTextarea = React.forwardRef(({
         error: null,
     });
 
+    const savedRef = useRef(initialValue || '');
+    const restoreScrollRef = useRef(null);
+    const clickRef = useRef(null);
+    const autosave = useDebouncedSave((id, content) => {
+        savedRef.current = content;
+        updateScene({ id, content });
+    });
+
     useEffect(() => {
+        // Our own autosave comes back as initialValue: don't overwrite what was typed since.
+        if ((initialValue || '') === savedRef.current) return;
+        savedRef.current = initialValue || '';
         setText(initialValue || '');
         setAiSceneContext({ contextString: "", estimatedTokens: 0, level: 0, error: null }); // Reset on initialValue change
     }, [initialValue]);
 
     // Effect for resizing and focusing
-    useEffect(() => {
-        if (isEditingScene && internalTextareaRef.current) {
-            const textarea = internalTextareaRef.current;
-            textarea.focus(); // Focus when entering edit mode
-
-            // Resize logic
-            textarea.style.height = '0px'; // Reset height
-            setTimeout(() => { // Defer to next tick
-                if (textarea) { // Check ref again
-                    textarea.style.height = textarea.scrollHeight + 'px';
-                }
-            }, 0);
-        }
+    useLayoutEffect(() => {
+        const textarea = internalTextareaRef.current;
+        if (!isEditingScene || !textarea) return;
+        autoGrow(textarea, restoreScrollRef.current || undefined);
+        const click = clickRef.current;
+        if (click) placeCaret(textarea, click.offset, click.y);
+        // Focusing must not scroll: the user stays where they clicked.
+        textarea.focus({ preventScroll: true });
+        restoreScrollRef.current = null;
+        clickRef.current = null;
     }, [isEditingScene, text, initialValue]);
 
     const handleChange = (e) => {
         setText(e.target.value);
+        autosave.schedule(sceneId, e.target.value);
     };
 
     const handleBlur = (e) => {
@@ -159,14 +228,14 @@ const AutoExpandingTextarea = React.forwardRef(({
         // For now, assuming the onMouseDown on wand button is sufficient.
 
         setIsEditingScene(false); // Exit editing mode
-        const originalScene = scenesFromHook[sceneId];
-        if (originalScene && originalScene.content !== text) {
-            // Preserve all existing scene properties and only update the content
-            updateScene({ ...originalScene, content: text });
-        }
+        autosave.flush();
     };
 
-    const handleMarkdownClick = () => {
+    const handleMarkdownClick = (e) => {
+        // Saved before the preview is swapped for the textarea.
+        restoreScrollRef.current = keepScroll(e.currentTarget);
+        const offset = clickedOffset(e, text);
+        clickRef.current = offset === null ? null : { offset, y: e.clientY };
         setIsEditingScene(true);
     };
 
@@ -202,7 +271,7 @@ const AutoExpandingTextarea = React.forwardRef(({
 
         const contextResult = await generateContextWithRetry({
             strategy: 'sceneText',
-            baseData: { actOrder, acts, chapters, scenes: scenesData, concepts, novelDetails: novelDetailsForContext }, // Pass novelDetails object
+            baseData: { actOrder, acts, chapters, scenes: scenesData, concepts, novelDetails: novelDetailsForContext, summaries }, // Pass novelDetails object
             targetData: { targetChapterId: currentChapterId, targetSceneId: sceneId, currentSceneText: text },
             aiProfile: activeAIProfile,
             systemPromptText: systemPrompt,
@@ -212,20 +281,33 @@ const AutoExpandingTextarea = React.forwardRef(({
     };
 
     const handleOpenAISuggestionModal = async () => {
+        rewrite.clear();
+        autosave.flush();
         await prepareAISceneContext();
         setIsAISuggestionModalOpen(true);
     };
     
-    const handleAcceptAISuggestion = (suggestion) => {
+    const handleRewriteSelection = async () => {
+        const box = internalTextareaRef.current;
+        if (!rewrite.start(text, { start: box.selectionStart, end: box.selectionEnd })) return;
+        autosave.flush();
+        await prepareAISceneContext();
+        setIsAISuggestionModalOpen(true);
+    };
+
+    const handleAcceptRewrite = async (suggestion) => {
+        const next = rewrite.apply(text, suggestion);
+        return next === null ? false : handleAcceptAISuggestion(next);
+    };
+
+    const handleAcceptAISuggestion = async (suggestion) => {
+        autosave.flush();
+        if (!(await snapshotBeforeAccept(sceneId))) return false;
         setText(suggestion);
-        const originalScene = scenesFromHook[sceneId];
-        if (originalScene) {
-            // Preserve all existing scene properties and only update the content
-            updateScene({ ...originalScene, content: suggestion });
-        } else {
-            updateScene({ id: sceneId, content: suggestion });
-        }
+        savedRef.current = suggestion;
+        updateScene({ id: sceneId, content: suggestion }, { typed: false });
         setIsAISuggestionModalOpen(false);
+        return true;
     };
 
     // The forwardedRef is applied to the outermost div of this component
@@ -233,6 +315,20 @@ const AutoExpandingTextarea = React.forwardRef(({
 
     return (
         <div className="relative group" ref={forwardedRef}> {/* Apply forwardedRef to the outermost div */}
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="absolute top-2 right-10 z-[1] h-7 w-7 text-slate-500 opacity-60 hover:opacity-100 focus-visible:opacity-100"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { autosave.flush(); setIsHistoryOpen(true); }}
+                aria-label={t('version_history_tooltip')}
+            >
+                <History className="h-4 w-4" />
+            </Button>
+            {isHistoryOpen && (
+                <VersionHistoryModal sceneId={sceneId} sceneName={sceneName || t('ai_novel_writer_unnamed_scene')} onClose={() => setIsHistoryOpen(false)} />
+            )}
             {isEditingScene ? (
                 <>
                     <Textarea
@@ -242,7 +338,7 @@ const AutoExpandingTextarea = React.forwardRef(({
                         onBlur={handleBlur}
                         onFocus={onTextAreaFocus} // Call the passed onFocus handler
                         placeholder={placeholder || t('write_view_textarea_default_placeholder')}
-                        className="w-full resize-none overflow-hidden text-base leading-relaxed focus-visible:ring-1 pr-10 transition-all duration-200 ease-in-out" // Removed pl-10, not needed for top-right button
+                        className="w-full resize-none overflow-hidden text-base leading-relaxed focus-visible:ring-1 pr-10" // Removed pl-10, not needed for top-right button
                     />
                     {/* Markdown Help Popover Button */}
                     <Popover>
@@ -282,17 +378,31 @@ const AutoExpandingTextarea = React.forwardRef(({
 
                     {/* AI Suggestion Button */}
                     {showAiFeatures && (
+                        // Sticky, so the wand stays reachable in scenes taller than the screen.
+                        <div className="sticky bottom-2 flex justify-end -mt-9 mb-2 pr-2 pointer-events-none">
                         <Button
                             type="button"
                             variant="ghost"
                             size="icon"
-                            className="absolute bottom-2 right-2 h-7 w-7 text-slate-500 hover:text-slate-700" // Remains bottom-right
+                            className="pointer-events-auto h-7 w-7 bg-background text-slate-500 hover:text-slate-700"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={handleRewriteSelection}
+                            aria-label={t('rewrite_selection_tooltip')}
+                        >
+                            <PenLine className="h-4 w-4" />
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="pointer-events-auto h-7 w-7 bg-background text-slate-500 hover:text-slate-700"
                             onMouseDown={(e) => e.preventDefault()}
                             onClick={handleOpenAISuggestionModal}
                             aria-label={t('write_view_ai_suggestion_tooltip')}
                         >
                             <WandSparkles className="h-4 w-4" />
                         </Button>
+                        </div>
                     )}
                 </>
             ) : (
@@ -304,6 +414,7 @@ const AutoExpandingTextarea = React.forwardRef(({
                     {text ? <Markdown>{removeIndentation(text)}</Markdown> : <p className="text-muted-foreground italic">{placeholder || t('write_view_textarea_default_placeholder')}</p>}
                 </div>
             )}
+            <p className="mt-1 text-right text-xs text-muted-foreground">{t('word_count', { count: sceneWordCounts[sceneId] || 0 })}</p>
             {isAISuggestionModalOpen && aiSceneContext && (
                 <AISuggestionModal
                     isOpen={isAISuggestionModalOpen}
@@ -313,9 +424,10 @@ const AutoExpandingTextarea = React.forwardRef(({
                     novelData={aiSceneContext.contextString}
                     novelDataTokens={aiSceneContext.estimatedTokens}
                     novelDataLevel={aiSceneContext.level}
-                    onAccept={handleAcceptAISuggestion}
+                    onAccept={rewrite.selection ? handleAcceptRewrite : handleAcceptAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: sceneName || t('ai_novel_writer_unnamed_scene')})}
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
+                    {...rewrite.modalProps}
                 />
             )}
         </div>
@@ -329,8 +441,9 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
       acts, chapters, scenes, actOrder, concepts,
       updateAct, updateChapter, updateScene, // Added updateScene
       addChapterToAct, addSceneToChapter, 
+      sceneWordCounts, summaries,
       // Destructure all novel detail fields needed for AI context
-      synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
+      synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
     } = useData();
     const { showAiFeatures, taskSettings, TASK_KEYS, systemPrompt, getActiveProfile } = useSettings(); // Get showAiFeatures and AI settings
     const [isAINovelWriterModalOpen, setIsAINovelWriterModalOpen] = useState(false);
@@ -378,9 +491,24 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     const chapterRefs = useRef({});
     const sceneTextareaRefs = useRef({}); 
     // const focusedEditorRef = useRef(null); // Ref for FocusedEditor is not currently needed
-    const debounceTimeoutRef = useRef(null); // For debouncing focused editor changes
+    const focusedSavedRef = useRef(null);
+    const focusedAutosave = useDebouncedSave((id, content) => {
+        focusedSavedRef.current = content;
+        updateScene({ id, content });
+    });
+
+    const snapshotBeforeAccept = useSnapshotBeforeAccept();
+    const [historySceneId, setHistorySceneId] = useState(null);
+    const focusedRewrite = useRewrite();
+    const focusedEditorApi = useRef(null);
+    const scenesRef = useRef(scenes);
+    scenesRef.current = scenes;
+    const [isFindOpen, setIsFindOpen] = useState(false);
+    const [isSummariesOpen, setIsSummariesOpen] = useState(false);
+    const [isContinuityOpen, setIsContinuityOpen] = useState(false);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
+    const scrolledToRef = useRef(null);
 
     // Create a combined novelDetails object for AI context
     const novelDetails = useMemo(() => {
@@ -391,13 +519,14 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             timePeriod,
             targetAudience,
             themes,
-            tone
+            tone,
+            writingStyle
         };
-    }, [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone]);
+    }, [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle]);
 
     const novelDataForAI = useMemo(() => {
-        return { actOrder, acts, chapters, scenes, concepts, novelDetails }; // Pass the combined novelDetails
-    }, [actOrder, acts, chapters, scenes, concepts, novelDetails]);
+        return { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries }; // Pass the combined novelDetails
+    }, [actOrder, acts, chapters, scenes, concepts, novelDetails, summaries]);
 
     // Effect 1: Handles explicit navigation from props (e.g., from PlanView)
     useEffect(() => {
@@ -451,19 +580,20 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         const switchedToFullFromFocused = prevViewModeRef.current === 'focused' && viewMode === 'full';
 
         if (viewMode === 'full' && focusedSceneId && scenes && scenes[focusedSceneId] && sceneTextareaRefs.current[focusedSceneId]) {
+            // Scroll only when the focused scene or view changes, never because text changed.
+            const scrollKey = `${viewMode}:${focusedSceneId}`;
+            if (scrolledToRef.current === scrollKey) return;
+            scrolledToRef.current = scrollKey;
+
             const element = sceneTextareaRefs.current[focusedSceneId];
-            
-            if (switchedToFullFromFocused) {
-                // Always scroll to center when switching from focused to full view
+            const rect = element.getBoundingClientRect();
+            // A long scene that is partly on screen is already where the user wants it.
+            const isVisible = rect.bottom > 0 && rect.top < (window.innerHeight || document.documentElement.clientHeight);
+            if (switchedToFullFromFocused || !isVisible) {
                 element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            } else {
-                // Original logic for other cases (e.g., focusedSceneId changes while already in full view)
-                const rect = element.getBoundingClientRect();
-                const isInViewport = rect.top >= 0 && rect.left >= 0 && rect.bottom <= (window.innerHeight || document.documentElement.clientHeight) && rect.right <= (window.innerWidth || document.documentElement.clientWidth);
-                if (!isInViewport) {
-                    element.scrollIntoView({ behavior: 'smooth', block: 'center' });
-                }
             }
+        } else if (viewMode === 'focused') {
+            scrolledToRef.current = null;
         }
     }, [viewMode, focusedSceneId, scenes]); // scenes dependency to ensure scene data is available
 
@@ -474,7 +604,8 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         if (viewMode === 'full') {
             const sceneContainer = sceneTextareaRefs.current[sceneIdToFocus];
             if (sceneContainer) {
-                sceneContainer.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                // Instant: opening the editor keeps the current position, which would stop a smooth scroll.
+                sceneContainer.scrollIntoView({ block: 'center' });
                 setTimeout(() => {
                     const markdownDisplay = sceneContainer.querySelector('.prose');
                     if (markdownDisplay) markdownDisplay.click();
@@ -488,26 +619,10 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         setIsOutlinePopoverOpen(false);
     };
     
+    const { schedule: scheduleFocusedSave } = focusedAutosave;
     const handleFocusedSceneContentChange = useCallback((newContent) => {
-        if (debounceTimeoutRef.current) {
-            clearTimeout(debounceTimeoutRef.current);
-        }
-        debounceTimeoutRef.current = setTimeout(() => {
-            if (focusedSceneId && scenes[focusedSceneId] && scenes[focusedSceneId].content !== newContent) {
-                // Preserve all existing scene properties and only update the content
-                updateScene({ ...scenes[focusedSceneId], content: newContent });
-            }
-        }, 1000); // 1000ms debounce delay
-    }, [focusedSceneId, scenes, updateScene]);
-
-    // Cleanup debounce timer on component unmount
-    useEffect(() => {
-        return () => {
-            if (debounceTimeoutRef.current) {
-                clearTimeout(debounceTimeoutRef.current);
-            }
-        };
-    }, []);
+        if (focusedSceneId) scheduleFocusedSave(focusedSceneId, newContent);
+    }, [focusedSceneId, scheduleFocusedSave]);
 
     const prepareFocusedAISceneContext = async () => {
         if (!focusedSceneId || !scenes[focusedSceneId]) {
@@ -564,7 +679,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         // Use the combined novelDetails object directly
         const contextResult = await generateContextWithRetry({
             strategy: 'sceneText',
-            baseData: { actOrder, acts, chapters, scenes, concepts, novelDetails },
+            baseData: { actOrder, acts, chapters, scenes, concepts, novelDetails, summaries },
             targetData: { targetChapterId: currentChapterId, targetSceneId: focusedSceneId, currentSceneText: scenes[focusedSceneId].content || '' },
             aiProfile: activeAIProfile,
             systemPromptText: systemPrompt,
@@ -574,16 +689,34 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     };
 
     const handleOpenFocusedAISuggestionModal = async () => {
+        focusedRewrite.clear();
+        focusedAutosave.flush();
         await prepareFocusedAISceneContext();
         setIsFocusedAISuggestionModalOpen(true);
     };
 
-    const handleAcceptFocusedAISuggestion = (suggestion) => {
+    const handleRewriteFocusedSelection = async () => {
+        const selected = focusedEditorApi.current?.getSelectionMarkdown().trim();
+        flushSync(focusedAutosave.flush); // so the stored text includes the latest typing
+        const full = scenesRef.current[focusedSceneId]?.content || '';
+        if (!focusedRewrite.start(full, locate(full, selected))) return;
+        await prepareFocusedAISceneContext();
+        setIsFocusedAISuggestionModalOpen(true);
+    };
+
+    const handleAcceptFocusedRewrite = async (suggestion) => {
+        const next = focusedRewrite.apply(scenes[focusedSceneId]?.content || '', suggestion);
+        return next === null ? false : handleAcceptFocusedAISuggestion(next);
+    };
+
+    const handleAcceptFocusedAISuggestion = async (suggestion) => {
         if (focusedSceneId && scenes[focusedSceneId]) {
-            // Preserve all existing scene properties and only update the content
-            updateScene({ ...scenes[focusedSceneId], content: suggestion });
+            focusedAutosave.flush();
+            if (!(await snapshotBeforeAccept(focusedSceneId))) return false;
+            updateScene({ id: focusedSceneId, content: suggestion }, { typed: false });
         }
         setIsFocusedAISuggestionModalOpen(false);
+        return true;
     };
 
 
@@ -664,6 +797,38 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             
             {/* AI Buttons - Floating Top-Right */}
             <div className="absolute top-4 right-4 z-10 flex items-center space-x-2">
+                <Button
+                    variant="outline"
+                    size="icon"
+                    onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsFindOpen(true); }}
+                    className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                    title={t('find_replace_title')}
+                >
+                    <Search className="h-5 w-5 text-primary" />
+                </Button>
+                {viewMode === 'focused' && focusedSceneId && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { focusedAutosave.flush(); setHistorySceneId(focusedSceneId); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('version_history_tooltip')}
+                    >
+                        <History className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
+                {showAiFeatures && !isNarrowScreen && viewMode === 'focused' && focusedSceneId && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleRewriteFocusedSelection}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('rewrite_selection_tooltip')}
+                    >
+                        <PenLine className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
                 {showAiFeatures && viewMode === 'focused' && focusedSceneId && (
                      <Button
                         variant="outline"
@@ -673,6 +838,28 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                         title={t('write_view_ai_suggestion_tooltip')}
                     >
                         <WandSparkles className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
+                {showAiFeatures && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsSummariesOpen(true); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('summaries_title')}
+                    >
+                        <ListCollapse className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
+                {showAiFeatures && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { window.dispatchEvent(new Event('plotbunni-flush')); setIsContinuityOpen(true); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('continuity_title')}
+                    >
+                        <SearchCheck className="h-5 w-5 text-primary" />
                     </Button>
                 )}
                 {showAiFeatures && ( // AI Novel Writer always available
@@ -717,7 +904,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                 <Card
                                     key={chapterId}
                                     ref={el => chapterRefs.current[chapterId] = el} // Assign element to ref map
-                                    className="overflow-hidden border-0"
+                                    className="overflow-clip border-0"
                                 >
                                     <CardHeader className="p-4">
                                         <EditableTitle
@@ -728,6 +915,9 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                             inputClassName="text-2xl font-semibold w-full"
                                             tag="h3" // Renders as h3
                                         />
+                                        <p className="text-xs text-muted-foreground">
+                                            {t('write_view_chapter_word_count', { count: (chapter.sceneOrder || []).reduce((sum, id) => sum + (sceneWordCounts[id] || 0), 0) })}
+                                        </p>
                                     </CardHeader>
                                     <CardContent className="p-4">
                                         {chapter.sceneOrder && chapter.sceneOrder.map((sceneId, sceneIndex) => {
@@ -779,9 +969,12 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     </div>
                 )}
                 {viewMode === 'focused' && focusedSceneId && scenes[focusedSceneId] && (
-                    <div className="mx-auto max-w-[800px] w-full h-full flex flex-col pt-16"> {/* Ensure focused editor takes space & has padding */}
+                    <div onBlur={focusedAutosave.flush} className="mx-auto max-w-[800px] w-full h-full flex flex-col pt-16"> {/* Ensure focused editor takes space & has padding */}
                         {!isNarrowScreen ? (
                             <FocusedEditor
+                                key={focusedSceneId}
+                                savedRef={focusedSavedRef}
+                                apiRef={focusedEditorApi}
                                 // ref={focusedEditorRef} // Removed as it's not used and causes a warning
                                 markdown={scenes[focusedSceneId]?.content || ''}
                                 onChange={handleFocusedSceneContentChange}
@@ -799,6 +992,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                     {scenes[focusedSceneId]?.name || t('ai_novel_writer_unnamed_scene')}
                                 </h3>
                                 <AutoExpandingTextarea
+                                    key={focusedSceneId}
                                     sceneId={focusedSceneId}
                                     initialValue={scenes[focusedSceneId]?.content || ''}
                                     placeholder={
@@ -842,9 +1036,20 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     novelData={focusedAiSceneContext.contextString}
                     novelDataTokens={focusedAiSceneContext.estimatedTokens}
                     novelDataLevel={focusedAiSceneContext.level}
-                    onAccept={handleAcceptFocusedAISuggestion}
+                    onAccept={focusedRewrite.selection ? handleAcceptFocusedRewrite : handleAcceptFocusedAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: scenes[focusedSceneId]?.name || t('ai_novel_writer_unnamed_scene')})}
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
+                    {...focusedRewrite.modalProps}
+                />
+            )}
+            {isContinuityOpen && <ContinuityModal initialSceneId={focusedSceneId} onClose={() => setIsContinuityOpen(false)} />}
+            {isSummariesOpen && <SummariesModal onClose={() => setIsSummariesOpen(false)} />}
+            {isFindOpen && <FindReplaceModal onClose={() => setIsFindOpen(false)} />}
+            {historySceneId && scenes[historySceneId] && (
+                <VersionHistoryModal
+                    sceneId={historySceneId}
+                    sceneName={scenes[historySceneId].name || t('ai_novel_writer_unnamed_scene')}
+                    onClose={() => setHistorySceneId(null)}
                 />
             )}
             {isChapterModalOpen && currentActIdForModal && (

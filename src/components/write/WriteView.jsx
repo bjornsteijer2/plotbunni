@@ -7,10 +7,12 @@ import { AINovelWriterModal } from '../ai/AINovelWriterModal';
 import { VersionHistoryModal } from './VersionHistoryModal';
 import { FindReplaceModal } from './FindReplaceModal';
 import { useToast } from '@/hooks/use-toast';
+import { locate, replaceSelection } from '@/lib/selection';
+import { flushSync } from 'react-dom';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -106,6 +108,37 @@ const useSnapshotBeforeAccept = () => {
     };
 };
 
+// { start, end, full } of the passage being rewritten; `full` detects edits made meanwhile.
+const useRewrite = () => {
+    const { t } = useTranslation();
+    const { toast } = useToast();
+    const [selection, setSelection] = useState(null);
+    return {
+        selection,
+        clear: () => setSelection(null),
+        // False, with a message, when there is no usable passage.
+        start: (full, range) => {
+            if (!range || !full.slice(range.start, range.end).trim()) {
+                toast({ title: t('rewrite_select_first_title'), description: t('rewrite_select_first_desc'), variant: 'destructive' });
+                return false;
+            }
+            setSelection({ ...range, full });
+            return true;
+        },
+        // The whole new text, or null if the scene changed since the passage was taken.
+        apply: (current, suggestion) => {
+            if (current === selection.full) return replaceSelection(current, selection.start, selection.end, suggestion);
+            toast({ title: t('rewrite_changed_title'), description: t('rewrite_changed_desc'), variant: 'destructive' });
+            return null;
+        },
+        modalProps: selection && {
+            selectionMode: true,
+            currentText: selection.full.slice(selection.start, selection.end),
+            initialQuery: t('rewrite_default_query'),
+        },
+    };
+};
+
 // Helper component for auto-expanding textarea, now forwarding refs
 const AutoExpandingTextarea = React.forwardRef(({
     sceneId,
@@ -132,6 +165,7 @@ const AutoExpandingTextarea = React.forwardRef(({
     const { updateScene, sceneWordCounts } = useData();
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [isHistoryOpen, setIsHistoryOpen] = useState(false);
+    const rewrite = useRewrite();
     const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
     const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
     const [aiSceneContext, setAiSceneContext] = useState({
@@ -245,11 +279,25 @@ const AutoExpandingTextarea = React.forwardRef(({
     };
 
     const handleOpenAISuggestionModal = async () => {
+        rewrite.clear();
         autosave.flush();
         await prepareAISceneContext();
         setIsAISuggestionModalOpen(true);
     };
     
+    const handleRewriteSelection = async () => {
+        const box = internalTextareaRef.current;
+        if (!rewrite.start(text, { start: box.selectionStart, end: box.selectionEnd })) return;
+        autosave.flush();
+        await prepareAISceneContext();
+        setIsAISuggestionModalOpen(true);
+    };
+
+    const handleAcceptRewrite = async (suggestion) => {
+        const next = rewrite.apply(text, suggestion);
+        return next === null ? false : handleAcceptAISuggestion(next);
+    };
+
     const handleAcceptAISuggestion = async (suggestion) => {
         autosave.flush();
         if (!(await snapshotBeforeAccept(sceneId))) return false;
@@ -336,6 +384,17 @@ const AutoExpandingTextarea = React.forwardRef(({
                             size="icon"
                             className="pointer-events-auto h-7 w-7 bg-background text-slate-500 hover:text-slate-700"
                             onMouseDown={(e) => e.preventDefault()}
+                            onClick={handleRewriteSelection}
+                            aria-label={t('rewrite_selection_tooltip')}
+                        >
+                            <PenLine className="h-4 w-4" />
+                        </Button>
+                        <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="pointer-events-auto h-7 w-7 bg-background text-slate-500 hover:text-slate-700"
+                            onMouseDown={(e) => e.preventDefault()}
                             onClick={handleOpenAISuggestionModal}
                             aria-label={t('write_view_ai_suggestion_tooltip')}
                         >
@@ -363,9 +422,10 @@ const AutoExpandingTextarea = React.forwardRef(({
                     novelData={aiSceneContext.contextString}
                     novelDataTokens={aiSceneContext.estimatedTokens}
                     novelDataLevel={aiSceneContext.level}
-                    onAccept={handleAcceptAISuggestion}
+                    onAccept={rewrite.selection ? handleAcceptRewrite : handleAcceptAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: sceneName || t('ai_novel_writer_unnamed_scene')})}
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
+                    {...rewrite.modalProps}
                 />
             )}
         </div>
@@ -437,6 +497,10 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
 
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [historySceneId, setHistorySceneId] = useState(null);
+    const focusedRewrite = useRewrite();
+    const focusedEditorApi = useRef(null);
+    const scenesRef = useRef(scenes);
+    scenesRef.current = scenes;
     const [isFindOpen, setIsFindOpen] = useState(false);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
@@ -621,9 +685,24 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     };
 
     const handleOpenFocusedAISuggestionModal = async () => {
+        focusedRewrite.clear();
         focusedAutosave.flush();
         await prepareFocusedAISceneContext();
         setIsFocusedAISuggestionModalOpen(true);
+    };
+
+    const handleRewriteFocusedSelection = async () => {
+        const selected = focusedEditorApi.current?.getSelectionMarkdown().trim();
+        flushSync(focusedAutosave.flush); // so the stored text includes the latest typing
+        const full = scenesRef.current[focusedSceneId]?.content || '';
+        if (!focusedRewrite.start(full, locate(full, selected))) return;
+        await prepareFocusedAISceneContext();
+        setIsFocusedAISuggestionModalOpen(true);
+    };
+
+    const handleAcceptFocusedRewrite = async (suggestion) => {
+        const next = focusedRewrite.apply(scenes[focusedSceneId]?.content || '', suggestion);
+        return next === null ? false : handleAcceptFocusedAISuggestion(next);
     };
 
     const handleAcceptFocusedAISuggestion = async (suggestion) => {
@@ -732,6 +811,18 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                         title={t('version_history_tooltip')}
                     >
                         <History className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
+                {showAiFeatures && !isNarrowScreen && viewMode === 'focused' && focusedSceneId && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={handleRewriteFocusedSelection}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('rewrite_selection_tooltip')}
+                    >
+                        <PenLine className="h-5 w-5 text-primary" />
                     </Button>
                 )}
                 {showAiFeatures && viewMode === 'focused' && focusedSceneId && (
@@ -857,6 +948,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                             <FocusedEditor
                                 key={focusedSceneId}
                                 savedRef={focusedSavedRef}
+                                apiRef={focusedEditorApi}
                                 // ref={focusedEditorRef} // Removed as it's not used and causes a warning
                                 markdown={scenes[focusedSceneId]?.content || ''}
                                 onChange={handleFocusedSceneContentChange}
@@ -918,9 +1010,10 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     novelData={focusedAiSceneContext.contextString}
                     novelDataTokens={focusedAiSceneContext.estimatedTokens}
                     novelDataLevel={focusedAiSceneContext.level}
-                    onAccept={handleAcceptFocusedAISuggestion}
+                    onAccept={focusedRewrite.selection ? handleAcceptFocusedRewrite : handleAcceptFocusedAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: scenes[focusedSceneId]?.name || t('ai_novel_writer_unnamed_scene')})}
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
+                    {...focusedRewrite.modalProps}
                 />
             )}
             {isFindOpen && <FindReplaceModal onClose={() => setIsFindOpen(false)} />}

@@ -41,6 +41,7 @@ export const AISuggestionModal = ({
   novelDataTokens, // New prop for pre-calculated tokens of novelData
   novelDataLevel,  // New prop for the context level achieved
   taskKeyForProfile,
+  selectionMode = false, // currentText is a selected passage that the suggestion replaces
 }) => {
   const { t } = useTranslation();
   const {
@@ -111,7 +112,7 @@ export const AISuggestionModal = ({
       setErrorMessage('');
       setIsConfirmReplaceOpen(false);
       setActiveTab('query');
-      setPromptMode('scratch'); // Reset to default
+      setPromptMode(selectionMode ? 'modify' : 'scratch'); // Reset to default
       setIsSystemPromptOpen(false);
       setIsNovelDataOpen(false);
       setIsCurrentTextOpen(false);
@@ -136,7 +137,7 @@ export const AISuggestionModal = ({
       }
       setIsLoading(false);
     }
-  }, [isOpen, initialQuery, systemPrompt, novelData]);
+  }, [isOpen, initialQuery, systemPrompt, novelData, selectionMode]);
 
   // Effect to pre-fill aiResponse when "Continue from" is selected
   useEffect(() => {
@@ -393,7 +394,7 @@ export const AISuggestionModal = ({
 
   const handleAccept = () => {
     // A suggestion that does not contain the current text would replace it.
-    if (currentText?.trim() && !aiResponse.includes(currentText.trim())) {
+    if (!selectionMode && currentText?.trim() && !aiResponse.includes(currentText.trim())) {
       setIsConfirmReplaceOpen(true);
     } else {
       acceptSuggestion();
@@ -575,28 +576,30 @@ export const AISuggestionModal = ({
               </Collapsible>
               {/* )} */} {/* Closing bracket for the original conditional rendering, now removed */}
 
-              <div className="py-2 space-y-2">
-                <Label className="text-sm font-medium">{t('ai_suggestion_modal_label_prompt_mode')}</Label>
-                <RadioGroup
-                  value={promptMode}
-                  onValueChange={setPromptMode}
-                  className="flex flex-col sm:flex-row sm:space-x-4 space-y-2 sm:space-y-0"
-                  disabled={!currentText || currentText.trim() === ''} // Disable group if no current text for continue/modify
-                >
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value="scratch" id="r-scratch" />
-                    <Label htmlFor="r-scratch" className="font-normal">{t('ai_suggestion_modal_radio_write_from_scratch')}</Label>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value="continue" id="r-continue" disabled={!currentText || currentText.trim() === ''} />
-                    <Label htmlFor="r-continue" className={`font-normal ${(!currentText || currentText.trim() === '') ? 'text-muted-foreground' : ''}`}>{t('ai_suggestion_modal_radio_continue_from_previous')}</Label>
-                  </div>
-                  <div className="flex items-center space-x-2">
-                    <RadioGroupItem value="modify" id="r-modify" disabled={!currentText || currentText.trim() === ''} />
-                    <Label htmlFor="r-modify" className={`font-normal ${(!currentText || currentText.trim() === '') ? 'text-muted-foreground' : ''}`}>{t('ai_suggestion_modal_radio_modify_previous')}</Label>
-                  </div>
-                </RadioGroup>
-              </div>
+              {!selectionMode && (
+                <div className="py-2 space-y-2">
+                  <Label className="text-sm font-medium">{t('ai_suggestion_modal_label_prompt_mode')}</Label>
+                  <RadioGroup
+                    value={promptMode}
+                    onValueChange={setPromptMode}
+                    className="flex flex-col sm:flex-row sm:space-x-4 space-y-2 sm:space-y-0"
+                    disabled={!currentText || currentText.trim() === ''} // Disable group if no current text for continue/modify
+                  >
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="scratch" id="r-scratch" />
+                      <Label htmlFor="r-scratch" className="font-normal">{t('ai_suggestion_modal_radio_write_from_scratch')}</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="continue" id="r-continue" disabled={!currentText || currentText.trim() === ''} />
+                      <Label htmlFor="r-continue" className={`font-normal ${(!currentText || currentText.trim() === '') ? 'text-muted-foreground' : ''}`}>{t('ai_suggestion_modal_radio_continue_from_previous')}</Label>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <RadioGroupItem value="modify" id="r-modify" disabled={!currentText || currentText.trim() === ''} />
+                      <Label htmlFor="r-modify" className={`font-normal ${(!currentText || currentText.trim() === '') ? 'text-muted-foreground' : ''}`}>{t('ai_suggestion_modal_radio_modify_previous')}</Label>
+                    </div>
+                  </RadioGroup>
+                </div>
+              )}
 
               <Collapsible
                 open={(promptMode === 'continue' || promptMode === 'modify') && isCurrentTextOpen}

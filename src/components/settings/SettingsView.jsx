@@ -9,7 +9,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"; // Select might still be used
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch"; // Added Switch
-import { Brain, EyeOff, Trash2, PlusCircle, Edit, Palette, Cloud, FileText, Info, Zap } from 'lucide-react'; // Added Brain, EyeOff, Info
+import { EyeOff, Trash2, PlusCircle, Edit, Palette, Cloud, FileText, Info, Zap } from 'lucide-react';
 import { useSettings } from '@/context/SettingsContext';
 import EndpointProfileFormModal from './EndpointProfileFormModal';
 import AIHordeSettingsSection from './AIHordeSettingsSection';

@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import { setup } from './fixtures.mjs';
 
-const { page, state, check, step, data, until, vis, button, tab, BASE, novel, finish } = await setup();
-let d;
+const { page, state, check, step, data, until, vis, button, tab, BASE, finish } = await setup();
 
 
 const body = () => JSON.stringify(state.bodies.at(-1).messages);

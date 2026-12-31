@@ -23,10 +23,8 @@ import { useSettings } from '@/context/SettingsContext'; // For AI settings
 import { AISuggestionModal } from '@/components/ai/AISuggestionModal'; // For AI suggestions
 import { useToast } from '@/hooks/use-toast'; // For notifications
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"; // Added Tabs
-import { createConcept } from '@/data/models';
 import ManageTemplatesModal from './ManageTemplatesModal'; // Import ManageTemplatesModal
 import { getAllNovelMetadata, getNovelData } from '@/lib/indexedDb'; // For fetching novel name and full novel data
-import { tokenCount } from '@/lib/utils'; // For estimating token count
 
 const NO_TEMPLATE_VALUE = "__no_template__"; // Constant for "None" option
 
@@ -57,7 +55,6 @@ const CreateConceptModal = ({ children, open, onOpenChange }) => {
   const [image, setImage] = useState(''); // Base64 string or URL
   const [useImageUrl, setUseImageUrl] = useState(false); // State to toggle image input type
   const [contextForAI, setContextForAI] = useState('');
-  const [contextTokensForAI, setContextTokensForAI] = useState(0);
 
   const defaultConceptDescriptionPrompt = 'concept description:';//t('create_concept_modal_default_description_prompt');
 
@@ -136,7 +133,6 @@ const CreateConceptModal = ({ children, open, onOpenChange }) => {
     if (description) contextString += `Current Description Draft: ${description}\n`; // Add current description
     
     setContextForAI(contextString);
-    setContextTokensForAI(tokenCount(contextString));
     setIsAISuggestionModalOpen(true); // Open the modal after context is prepared
   };
 
@@ -398,7 +394,6 @@ const CreateConceptModal = ({ children, open, onOpenChange }) => {
         currentText={description}
         initialQuery={taskSettings[TASK_KEYS.CONCEPT_DESC]?.prompt || defaultConceptDescriptionPrompt}
         novelData={contextForAI}
-        novelDataTokens={contextTokensForAI}
         onAccept={(suggestion) => {
           setDescription(suggestion);
           setIsAISuggestionModalOpen(false);

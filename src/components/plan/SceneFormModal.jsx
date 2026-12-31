@@ -45,7 +45,7 @@ const SceneFormModal = ({ open, onOpenChange, sceneToEdit, chapterId }) => {
     tone
     // authorName is intentionally omitted as per requirements
   } = useData();
-  const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
+  const { taskSettings, TASK_KEYS, systemPrompt, resolveEndpointForTask, showAiFeatures } = useSettings();
 
   const [name, setName] = useState('');
   const [tags, setTags] = useState(''); // Comma-separated
@@ -175,7 +175,7 @@ const SceneFormModal = ({ open, onOpenChange, sceneToEdit, chapterId }) => {
       }
     }
     
-    const activeAIProfile = getActiveProfile();
+    const activeAIProfile = resolveEndpointForTask(TASK_KEYS.SYNOPSIS);
     if (!activeAIProfile) {
       setAiContext({ contextString: "", estimatedTokens: 0, level: 0, error: t('scene_form_modal_ai_context_error_no_profile') });
       return;
@@ -329,9 +329,7 @@ const SceneFormModal = ({ open, onOpenChange, sceneToEdit, chapterId }) => {
           currentText={synopsisText}
           initialQuery={taskSettings[TASK_KEYS.SYNOPSIS]?.prompt || ''}
           novelData={aiContext.contextString} // Pass the generated context string
-          novelDataTokens={aiContext.estimatedTokens} // Pass its tokens
           novelDataLevel={aiContext.level} // Pass the level
-          // taskKeyForProfile is implicitly handled by AISuggestionModal using getActiveProfile or specific task settings
           onAccept={(suggestion) => {
             setSynopsisText(suggestion);
             setIsAISuggestionModalOpen(false);

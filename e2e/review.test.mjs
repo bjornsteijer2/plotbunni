@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { setup } from './fixtures.mjs';
 
 const long = (word) => `${word} `.repeat(200).trim();
-const { BASE, page, state, check, step, data, until, vis, button, tab, finish } = await setup({
+const { BASE, page, state, check, step, data, until, vis, tab, finish } = await setup({
   s1: { content: long('alpha') }, s2: { content: long('beta') }, s3: { content: 'old old old' },
 });
 const novelUrl = page.url();

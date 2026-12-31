@@ -11,7 +11,7 @@ import {
   DialogClose,
 } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { Card, CardHeader, CardTitle, CardContent, CardDescription } from "@/components/ui/card";
+import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { PlusCircle, Edit2, Trash2, ShieldCheck, FileText } from 'lucide-react';
 import { useData } from '@/context/DataContext';
 import TemplateFormModal from './TemplateFormModal';

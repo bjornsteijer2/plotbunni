@@ -134,7 +134,7 @@ function App({ novelId }) { // novelId is passed as a prop from NovelEditorLayou
   const renderMobileContent = () => {
     switch (activeMainTab) {
       case "overview":
-        return <NovelOverviewTab />;
+        return <NovelOverviewTab onRenamed={setCurrentNovelName} />;
       case "concepts":
         return <ConceptCacheList />;
       case "write":
@@ -280,7 +280,7 @@ function App({ novelId }) { // novelId is passed as a prop from NovelEditorLayou
                       className="absolute inset-0 p-0 m-0"
                       forceMount={activeSidebarTab === "overview"}
                     >
-                      <NovelOverviewTab />
+                      <NovelOverviewTab onRenamed={setCurrentNovelName} />
                     </TabsContent>
                     
                     <TabsContent 

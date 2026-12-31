@@ -36,10 +36,10 @@ const ChangeLogModal = ({ isOpen, onOpenChange, version, onDontShowAgain }) => {
             <span className="text-sm font-bold uppercase tracking-wider opacity-70">New Update</span>
           </div>
           <DialogTitle className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-            What's New in v{version}
+            What&apos;s New in v{version}
           </DialogTitle>
           <DialogDescription className="text-base text-muted-foreground">
-            We've been busy adding new features to help you write better stories!
+            We&apos;ve been busy adding new features to help you write better stories!
           </DialogDescription>
         </DialogHeader>
 
@@ -99,7 +99,7 @@ const ChangeLogModal = ({ isOpen, onOpenChange, version, onDontShowAgain }) => {
               htmlFor="dont-show-again"
               className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70 cursor-pointer"
             >
-              Don't show this again for this version
+              Don&apos;t show this again for this version
             </Label>
           </div>
           <Button onClick={() => handleOpenChange(false)} className="px-8 font-bold shadow-lg hover:shadow-primary/20 transition-all">

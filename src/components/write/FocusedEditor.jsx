@@ -9,7 +9,6 @@ import {
   toolbarPlugin,
   quotePlugin, // Useful for dialogues or emphasis in stories
   markdownShortcutPlugin,
-  BlockTypeSelect,
   BoldItalicUnderlineToggles,
   CreateLink,
   InsertThematicBreak,

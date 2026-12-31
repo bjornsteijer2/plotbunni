@@ -2,7 +2,7 @@
 import { useTranslation } from 'react-i18next';
 
 function LanguageSwitcher() {
-  const { t, i18n } = useTranslation(); // Destructure t
+  const { i18n } = useTranslation(); // Destructure t
 
   const changeLanguage = (lng) => {
     i18n.changeLanguage(lng);

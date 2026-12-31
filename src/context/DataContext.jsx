@@ -3,9 +3,11 @@ import { createConcept, createAct, createChapter, createScene, createConceptTemp
 import { getNovelData, saveNovelData, getExtra, setExtra } from '@/lib/indexedDb';
 import { addVersion } from '@/lib/versions';
 import { countWords, dailyProgress } from '@/lib/wordCount';
+import { matchConcepts } from '@/lib/conceptMatch';
+import { useTabLock } from '@/hooks/useTabLock';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
-import { moveOnto } from '@/lib/reorder';
+import { moveOnto, stepTarget } from '@/lib/reorder';
 
 const DataContext = createContext();
 
@@ -253,30 +255,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       return sceneData.context || []; // Return existing context if auto-update is off
     }
 
-    const searchString = `${sceneData.name || ''} ${sceneData.synopsis || ''} ${(sceneData.tags || []).join(' ')}`.toLowerCase();
-    const content = sceneData.content || '';
-    // Prose is matched on whole words only, or short names would match inside other words.
-    const inContent = (term) => term.trim() !== ''
-      && new RegExp(`(?<![\\p{L}\\p{N}])${term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(content);
-    const matchedConceptIds = new Set(sceneData.context || []); // Start with manually selected ones
-
-    if (searchString.trim() || content) {
-      allConcepts.forEach(concept => {
-        const conceptNameLower = concept.name.toLowerCase();
-        const aliasesLower = (concept.aliases || []).map(a => a.toLowerCase());
-
-        if (searchString.includes(conceptNameLower) || [concept.name, ...(concept.aliases || [])].some(inContent)) {
-          matchedConceptIds.add(concept.id);
-        } else {
-          for (const alias of aliasesLower) {
-            if (searchString.includes(alias)) {
-              matchedConceptIds.add(concept.id);
-              break; // Found a match for this concept via alias
-            }
-          }
-        }
-      });
-    }
+    const text = `${sceneData.name || ''} ${sceneData.synopsis || ''} ${(sceneData.tags || []).join(' ')} ${sceneData.content || ''}`;
+    // Links made by hand are kept.
+    const matchedConceptIds = new Set([...(sceneData.context || []), ...matchConcepts(text, allConcepts)]);
 
     return Array.from(matchedConceptIds);
   };
@@ -325,6 +306,12 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   };
   const dropChapter = dropInto(setActs, 'chapterOrder');
   const dropScene = dropInto(setChapters, 'sceneOrder');
+
+  // Where the up and down buttons take a chapter or scene.
+  const childLists = (parents, orderKey) => Object.fromEntries(Object.entries(parents).map(([id, parent]) => [id, parent[orderKey] || []]));
+  const chapterStep = (id, actId, direction) => stepTarget(actOrder, childLists(acts, 'chapterOrder'), id, actId, direction);
+  const sceneStep = (id, chapterId, direction) => stepTarget(
+    actOrder.flatMap(actId => acts[actId]?.chapterOrder || []), childLists(chapters, 'sceneOrder'), id, chapterId, direction);
   
   // Modify addSceneToChapter to use the auto-update logic
   const addSceneToChapter = (chapterId, sceneData) => {
@@ -468,6 +455,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     setActOrder(tempActOrder);
   }, []);
 
+  // Nothing is read or written while another tab has the novel.
+  const tabState = useTabLock(novelId, loadAttempt);
+
   // Load data from IndexedDB when novelId changes
   useEffect(() => {
     const loadDataForNovel = async () => {
@@ -513,7 +503,6 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           // Sanity check for scene contexts
           const validConceptIds = new Set(initialConceptsList.map(c => c.id));
           const sanitizedScenes = { ...initialScenes };
-          let scenesWereModified = false;
 
           Object.keys(sanitizedScenes).forEach(sceneId => {
             const scene = sanitizedScenes[sceneId];
@@ -526,7 +515,6 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
                   context: newContext,
                   last_modified_date: new Date().toISOString(), // Mark as modified
                 };
-                scenesWereModified = true;
               }
             }
           });
@@ -564,10 +552,12 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       }
     };
 
+    if (novelId && tabState !== 'mine') return;
+
     if (novelId !== currentNovelId || !isDataLoaded) { // Load if novelId changed or not initially loaded
         loadDataForNovel();
     }
-  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure, loadAttempt]);
+  }, [novelId, currentNovelId, isDataLoaded, initializeDefaultNovelDataStructure, loadAttempt, tabState]);
 
   // Save data to IndexedDB on changes
   useEffect(() => {
@@ -688,230 +678,27 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       return index !== -1 && index < actOrder.length - 1;
     }, [actOrder]),
 
-    moveChapter: useCallback((chapterId, parentActId, direction) => {
-      setActs(currentActs => {
-        const newActs = { ...currentActs };
-        const act = newActs[parentActId];
-        if (!act || !act.chapterOrder) return currentActs;
-
-        const chapterIndex = act.chapterOrder.indexOf(chapterId);
-        if (chapterIndex === -1) return currentActs;
-
-        if (direction === 'up') {
-          if (chapterIndex > 0) {
-            const newChapterOrder = [...act.chapterOrder];
-            [newChapterOrder[chapterIndex - 1], newChapterOrder[chapterIndex]] = [newChapterOrder[chapterIndex], newChapterOrder[chapterIndex - 1]];
-            newActs[parentActId] = { ...act, chapterOrder: newChapterOrder, last_modified_date: new Date().toISOString() };
-          } else { // First chapter in act, try to move to previous act
-            const parentActIndex = actOrder.indexOf(parentActId);
-            if (parentActIndex > 0) {
-              const prevActId = actOrder[parentActIndex - 1];
-              const prevAct = newActs[prevActId];
-              if (prevAct && prevAct.chapterOrder) {
-                const currentChapterOrder = act.chapterOrder.filter(id => id !== chapterId);
-                const prevActChapterOrder = [...prevAct.chapterOrder, chapterId];
-                newActs[parentActId] = { ...act, chapterOrder: currentChapterOrder, last_modified_date: new Date().toISOString() };
-                newActs[prevActId] = { ...prevAct, chapterOrder: prevActChapterOrder, last_modified_date: new Date().toISOString() };
-              }
-            }
-          }
-        } else if (direction === 'down') {
-          if (chapterIndex < act.chapterOrder.length - 1) {
-            const newChapterOrder = [...act.chapterOrder];
-            [newChapterOrder[chapterIndex + 1], newChapterOrder[chapterIndex]] = [newChapterOrder[chapterIndex], newChapterOrder[chapterIndex + 1]];
-            newActs[parentActId] = { ...act, chapterOrder: newChapterOrder, last_modified_date: new Date().toISOString() };
-          } else { // Last chapter in act, try to move to next act
-            const parentActIndex = actOrder.indexOf(parentActId);
-            if (parentActIndex < actOrder.length - 1) {
-              const nextActId = actOrder[parentActIndex + 1];
-              const nextAct = newActs[nextActId];
-              if (nextAct && nextAct.chapterOrder) {
-                const currentChapterOrder = act.chapterOrder.filter(id => id !== chapterId);
-                const nextActChapterOrder = [chapterId, ...nextAct.chapterOrder];
-                newActs[parentActId] = { ...act, chapterOrder: currentChapterOrder, last_modified_date: new Date().toISOString() };
-                newActs[nextActId] = { ...nextAct, chapterOrder: nextActChapterOrder, last_modified_date: new Date().toISOString() };
-              }
-            }
-          }
-        }
-        return newActs;
-      });
-    }, [actOrder]),
-
-    canMoveChapterUp: useCallback((chapterId, parentActId) => {
-      const act = acts[parentActId];
-      if (!act || !act.chapterOrder) return false;
-      const chapterIndex = act.chapterOrder.indexOf(chapterId);
-      if (chapterIndex > 0) return true; // Can move up within the same act
-      // Check if it's the first chapter and there's a previous act
-      const parentActIndex = actOrder.indexOf(parentActId);
-      if (parentActIndex > 0) {
-        const prevActId = actOrder[parentActIndex - 1];
-        return acts[prevActId] && acts[prevActId].chapterOrder !== undefined; // Can move to prev act
-      }
-      return false;
-    }, [acts, actOrder]),
-
-    canMoveChapterDown: useCallback((chapterId, parentActId) => {
-      const act = acts[parentActId];
-      if (!act || !act.chapterOrder) return false;
-      const chapterIndex = act.chapterOrder.indexOf(chapterId);
-      if (chapterIndex !== -1 && chapterIndex < act.chapterOrder.length - 1) return true; // Can move down within the same act
-      // Check if it's the last chapter and there's a next act
-      const parentActIndex = actOrder.indexOf(parentActId);
-      if (parentActIndex !== -1 && parentActIndex < actOrder.length - 1) {
-        const nextActId = actOrder[parentActIndex + 1];
-        return acts[nextActId] && acts[nextActId].chapterOrder !== undefined; // Can move to next act
-      }
-      return false;
-    }, [acts, actOrder]),
-
-    moveScene: useCallback((sceneId, parentChapterId, parentActId, direction) => {
-      setChapters(currentChapters => {
-        const newChapters = { ...currentChapters };
-        const chapter = newChapters[parentChapterId];
-        if (!chapter || !chapter.sceneOrder) return currentChapters;
-
-        const sceneIndex = chapter.sceneOrder.indexOf(sceneId);
-        if (sceneIndex === -1) return currentChapters;
-
-        if (direction === 'up') {
-          if (sceneIndex > 0) { // Move up within the same chapter
-            const newSceneOrder = [...chapter.sceneOrder];
-            [newSceneOrder[sceneIndex - 1], newSceneOrder[sceneIndex]] = [newSceneOrder[sceneIndex], newSceneOrder[sceneIndex - 1]];
-            newChapters[parentChapterId] = { ...chapter, sceneOrder: newSceneOrder, last_modified_date: new Date().toISOString() };
-          } else { // First scene in chapter, try to move to previous chapter or act
-            const parentAct = acts[parentActId];
-            if (!parentAct || !parentAct.chapterOrder) return currentChapters;
-            const chapterIndexInAct = parentAct.chapterOrder.indexOf(parentChapterId);
-
-            if (chapterIndexInAct > 0) { // Move to previous chapter in the same act
-              const prevChapterId = parentAct.chapterOrder[chapterIndexInAct - 1];
-              const prevChapter = newChapters[prevChapterId];
-              if (prevChapter && prevChapter.sceneOrder) {
-                const currentSceneOrder = chapter.sceneOrder.filter(id => id !== sceneId);
-                const prevChapterSceneOrder = [...prevChapter.sceneOrder, sceneId];
-                newChapters[parentChapterId] = { ...chapter, sceneOrder: currentSceneOrder, last_modified_date: new Date().toISOString() };
-                newChapters[prevChapterId] = { ...prevChapter, sceneOrder: prevChapterSceneOrder, last_modified_date: new Date().toISOString() };
-              }
-            } else if (chapterIndexInAct === 0) { // First chapter in act, try to move to previous act's last chapter
-              const parentActIndexGlobal = actOrder.indexOf(parentActId);
-              if (parentActIndexGlobal > 0) {
-                const prevActId = actOrder[parentActIndexGlobal - 1];
-                const prevAct = acts[prevActId]; // Use acts from outer scope for reading structure
-                if (prevAct && prevAct.chapterOrder && prevAct.chapterOrder.length > 0) {
-                  const targetChapterId = prevAct.chapterOrder[prevAct.chapterOrder.length - 1];
-                  const targetChapter = newChapters[targetChapterId];
-                  if (targetChapter && targetChapter.sceneOrder) {
-                    const currentSceneOrder = chapter.sceneOrder.filter(id => id !== sceneId);
-                    const targetChapterSceneOrder = [...targetChapter.sceneOrder, sceneId];
-                    newChapters[parentChapterId] = { ...chapter, sceneOrder: currentSceneOrder, last_modified_date: new Date().toISOString() };
-                    newChapters[targetChapterId] = { ...targetChapter, sceneOrder: targetChapterSceneOrder, last_modified_date: new Date().toISOString() };
-                  }
-                }
-              }
-            }
-          }
-        } else if (direction === 'down') {
-          if (sceneIndex < chapter.sceneOrder.length - 1) { // Move down within the same chapter
-            const newSceneOrder = [...chapter.sceneOrder];
-            [newSceneOrder[sceneIndex + 1], newSceneOrder[sceneIndex]] = [newSceneOrder[sceneIndex], newSceneOrder[sceneIndex + 1]];
-            newChapters[parentChapterId] = { ...chapter, sceneOrder: newSceneOrder, last_modified_date: new Date().toISOString() };
-          } else { // Last scene in chapter, try to move to next chapter or act
-            const parentAct = acts[parentActId];
-            if (!parentAct || !parentAct.chapterOrder) return currentChapters;
-            const chapterIndexInAct = parentAct.chapterOrder.indexOf(parentChapterId);
-
-            if (chapterIndexInAct !== -1 && chapterIndexInAct < parentAct.chapterOrder.length - 1) { // Move to next chapter in the same act
-              const nextChapterId = parentAct.chapterOrder[chapterIndexInAct + 1];
-              const nextChapter = newChapters[nextChapterId];
-              if (nextChapter && nextChapter.sceneOrder) {
-                const currentSceneOrder = chapter.sceneOrder.filter(id => id !== sceneId);
-                const nextChapterSceneOrder = [sceneId, ...nextChapter.sceneOrder];
-                newChapters[parentChapterId] = { ...chapter, sceneOrder: currentSceneOrder, last_modified_date: new Date().toISOString() };
-                newChapters[nextChapterId] = { ...nextChapter, sceneOrder: nextChapterSceneOrder, last_modified_date: new Date().toISOString() };
-              }
-            } else if (chapterIndexInAct === parentAct.chapterOrder.length - 1) { // Last chapter in act, try to move to next act's first chapter
-              const parentActIndexGlobal = actOrder.indexOf(parentActId);
-              if (parentActIndexGlobal !== -1 && parentActIndexGlobal < actOrder.length - 1) {
-                const nextActId = actOrder[parentActIndexGlobal + 1];
-                const nextAct = acts[nextActId]; // Use acts from outer scope for reading structure
-                if (nextAct && nextAct.chapterOrder && nextAct.chapterOrder.length > 0) {
-                  const targetChapterId = nextAct.chapterOrder[0];
-                  const targetChapter = newChapters[targetChapterId];
-                  if (targetChapter && targetChapter.sceneOrder) {
-                    const currentSceneOrder = chapter.sceneOrder.filter(id => id !== sceneId);
-                    const targetChapterSceneOrder = [sceneId, ...targetChapter.sceneOrder];
-                    newChapters[parentChapterId] = { ...chapter, sceneOrder: currentSceneOrder, last_modified_date: new Date().toISOString() };
-                    newChapters[targetChapterId] = { ...targetChapter, sceneOrder: targetChapterSceneOrder, last_modified_date: new Date().toISOString() };
-                  }
-                }
-              }
-            }
-          }
-        }
-        return newChapters;
-      });
-    }, [acts, actOrder]), // Include acts and actOrder as dependencies for reading structure
-
-    canMoveSceneUp: useCallback((sceneId, parentChapterId, parentActId) => {
-      const chapter = chapters[parentChapterId];
-      if (!chapter || !chapter.sceneOrder) return false;
-      const sceneIndex = chapter.sceneOrder.indexOf(sceneId);
-      if (sceneIndex > 0) return true; // Can move up within the same chapter
-
-      // Check if it's the first scene, try previous chapter or act
-      const parentAct = acts[parentActId];
-      if (!parentAct || !parentAct.chapterOrder) return false;
-      const chapterIndexInAct = parentAct.chapterOrder.indexOf(parentChapterId);
-
-      if (chapterIndexInAct > 0) { // Previous chapter in same act
-        const prevChapterId = parentAct.chapterOrder[chapterIndexInAct - 1];
-        return chapters[prevChapterId] && chapters[prevChapterId].sceneOrder !== undefined;
-      } else if (chapterIndexInAct === 0) { // First chapter in act, check previous act
-        const parentActIndexGlobal = actOrder.indexOf(parentActId);
-        if (parentActIndexGlobal > 0) {
-          const prevActId = actOrder[parentActIndexGlobal - 1];
-          const prevAct = acts[prevActId];
-          return prevAct && prevAct.chapterOrder && prevAct.chapterOrder.length > 0 && 
-                 chapters[prevAct.chapterOrder[prevAct.chapterOrder.length -1]]?.sceneOrder !== undefined;
-        }
-      }
-      return false;
-    }, [chapters, acts, actOrder]),
-
-    canMoveSceneDown: useCallback((sceneId, parentChapterId, parentActId) => {
-      const chapter = chapters[parentChapterId];
-      if (!chapter || !chapter.sceneOrder) return false;
-      const sceneIndex = chapter.sceneOrder.indexOf(sceneId);
-      if (sceneIndex !== -1 && sceneIndex < chapter.sceneOrder.length - 1) return true; // Can move down within same chapter
-
-      // Check if it's the last scene, try next chapter or act
-      const parentAct = acts[parentActId];
-      if (!parentAct || !parentAct.chapterOrder) return false;
-      const chapterIndexInAct = parentAct.chapterOrder.indexOf(parentChapterId);
-      
-      if (chapterIndexInAct !== -1 && chapterIndexInAct < parentAct.chapterOrder.length - 1) { // Next chapter in same act
-        const nextChapterId = parentAct.chapterOrder[chapterIndexInAct + 1];
-        return chapters[nextChapterId] && chapters[nextChapterId].sceneOrder !== undefined;
-      } else if (chapterIndexInAct === parentAct.chapterOrder.length - 1) { // Last chapter in act, check next act
-        const parentActIndexGlobal = actOrder.indexOf(parentActId);
-        if (parentActIndexGlobal !== -1 && parentActIndexGlobal < actOrder.length - 1) {
-          const nextActId = actOrder[parentActIndexGlobal + 1];
-          const nextAct = acts[nextActId];
-          return nextAct && nextAct.chapterOrder && nextAct.chapterOrder.length > 0 &&
-                 chapters[nextAct.chapterOrder[0]]?.sceneOrder !== undefined;
-        }
-      }
-      return false;
-    }, [chapters, acts, actOrder]),
+    moveChapter: (chapterId, parentActId, direction) => {
+      const target = chapterStep(chapterId, parentActId, direction);
+      if (target) dropChapter(chapterId, ...target);
+    },
+    canMoveChapterUp: (chapterId, parentActId) => !!chapterStep(chapterId, parentActId, 'up'),
+    canMoveChapterDown: (chapterId, parentActId) => !!chapterStep(chapterId, parentActId, 'down'),
+    moveScene: (sceneId, parentChapterId, parentActId, direction) => {
+      const target = sceneStep(sceneId, parentChapterId, direction);
+      if (target) dropScene(sceneId, ...target);
+    },
+    canMoveSceneUp: (sceneId, parentChapterId) => !!sceneStep(sceneId, parentChapterId, 'up'),
+    canMoveSceneDown: (sceneId, parentChapterId) => !!sceneStep(sceneId, parentChapterId, 'down'),
   };
 
   // Render children only when data for the specific novelId is loaded or initialized
   // This prevents child components from trying to access undefined data during async load
   return (
     <DataContext.Provider value={value}>
-      {loadFailed ? (
+      {tabState === 'blocked' && !isDataLoaded ? (
+        <StorageWarning message={t('storage_open_elsewhere')} onRetry={() => setLoadAttempt(n => n + 1)} />
+      ) : loadFailed ? (
         <StorageWarning message={t('storage_load_failed')} onRetry={() => setLoadAttempt(n => n + 1)} />
       ) : ((isDataLoaded && novelId === currentNovelId) || !novelId ? children : null)}
       {saveFailed && <StorageWarning message={t('storage_save_failed')} onRetry={() => setSaveAttempt(n => n + 1)} />}

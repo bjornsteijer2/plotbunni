@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { savable, toPayload } from './chatHistory.js';
+import { savable, toPayload, trimHistory } from './chatHistory.js';
 
 const msg = (role, content, extra) => ({ id: content, role, content, ...extra });
 
@@ -26,4 +26,16 @@ test('two messages in a row from one side are sent as one', () => {
     { role: 'user', content: 'a\n\nb' },
     { role: 'assistant', content: 'c\n\nd' },
   ]);
+});
+
+test('only the newest messages that fit are sent, starting with a question', () => {
+  const history = ['user', 'assistant', 'user', 'assistant', 'user'].map((role, i) => ({ role, content: `${i}`.repeat(10) }));
+  const length = (text) => text.length;
+  const sent = (max, novelTokens = 0) => trimHistory(history, { max, novelTokens }, length).map((m) => m.content[0]);
+  assert.deepEqual(sent(100), ['0', '1', '2', '3', '4']);
+  assert.deepEqual(sent(35), ['2', '3', '4']);
+  assert.deepEqual(sent(25), ['4']);
+  assert.deepEqual(sent(1), ['4']);
+  // Half is kept back for the novel when it needs that much.
+  assert.deepEqual(sent(60, 1000), ['2', '3', '4']);
 });

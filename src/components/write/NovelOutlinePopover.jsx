@@ -97,7 +97,7 @@ const NovelOutlinePopover = ({
           </Button>
         </div>
         <ScrollArea className="h-[calc(500px-3.5rem)] max-h-[calc(80vh-3.5rem)] p-4">
-          {actOrder.map((actId, actIndex) => {
+          {actOrder.map((actId) => {
             const act = acts[actId];
             if (!act) return null;
             return (
@@ -136,7 +136,7 @@ const NovelOutlinePopover = ({
                   </div>
                   {showAddButtonsInOutline && null}
                 </div>
-                {act.chapterOrder?.map((chapterId, chapterIndex) => {
+                {act.chapterOrder?.map((chapterId) => {
                   const chapter = chapters[chapterId];
                   if (!chapter) return null;
                   return (
@@ -175,7 +175,7 @@ const NovelOutlinePopover = ({
                         </div>
                         {showAddButtonsInOutline && null}
                       </div>
-                      {chapter.sceneOrder?.map((sceneId, sceneIndex) => {
+                      {chapter.sceneOrder?.map((sceneId) => {
                         const scene = scenes[sceneId];
                         if (!scene) return null;
                         return (

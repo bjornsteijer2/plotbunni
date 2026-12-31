@@ -45,7 +45,7 @@ import { buildBackup, parseBackup, backupDue } from '@/lib/backup';
 const LAST_BACKUP_KEY = 'plotbunni_last_backup';
 
 const NovelGridView = () => {
-  const { t, i18n } = useTranslation(); // Initialize useTranslation
+  const { t } = useTranslation(); // Initialize useTranslation
   const [novels, setNovels] = useState([]);
   const [searchTerm, setSearchTerm] = useState('');
   const [isLoading, setIsLoading] = useState(true);
@@ -178,7 +178,7 @@ const NovelGridView = () => {
         creation_date: Date.now(),
         last_modified_date: Date.now(),
       };
-      await idb.saveNovelData(newNovelMeta.id, fullNovelData);
+      await saveNewNovel(newNovelMeta.id, fullNovelData);
       setIsCreateFormModalOpen(false);
       toast({
         title: t('novel_created_title'),
@@ -196,6 +196,16 @@ const NovelGridView = () => {
       setError(t('error_create_novel'));
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  // A novel whose text cannot be written is removed again.
+  const saveNewNovel = async (novelId, data) => {
+    try {
+      await idb.saveNovelData(novelId, data);
+    } catch (err) {
+      await idb.deleteNovel(novelId).catch(console.error);
+      throw err;
     }
   };
 
@@ -308,7 +318,7 @@ const NovelGridView = () => {
         wordLog: importedData.wordLog || null,
         conceptTemplates: importedData.conceptTemplates,
       };
-      await idb.saveNovelData(newNovelMeta.id, novelDataToSave);
+      await saveNewNovel(newNovelMeta.id, novelDataToSave);
       toast({
         title: t('import_successful_title'),
         description: t('import_successful_desc', { novelName: importedData.novelName }),

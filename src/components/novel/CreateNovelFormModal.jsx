@@ -18,7 +18,6 @@ import { ChevronDown, ChevronUp, Trash2, UploadCloud, WandSparkles } from 'lucid
 import { useToast } from '@/hooks/use-toast';
 import { AISuggestionModal } from '@/components/ai/AISuggestionModal';
 import { useSettings } from '@/context/SettingsContext'; // To get TASK_KEYS and taskSettings
-import { tokenCount } from '@/lib/utils';
 
 const CreateNovelFormModal = ({ isOpen, onClose, onCreateNovel }) => {
   const { t } = useTranslation();
@@ -363,7 +362,6 @@ const CreateNovelFormModal = ({ isOpen, onClose, onCreateNovel }) => {
           currentText={synopsis}
           initialQuery={taskSettings[TASK_KEYS.NOVEL_DESC]?.prompt || defaultNovelDescriptionPrompt}
           novelData={novelContextForAI}
-          novelDataTokens={tokenCount(novelContextForAI)}
           onAccept={(suggestion) => {
             setSynopsis(suggestion);
             setIsAISuggestionModalOpen(false);

@@ -13,3 +13,16 @@ export const moveOnto = (lists, id, toParent, targetId = null) => {
 
   return { [fromParent]: source, [toParent]: target };
 };
+
+// One step up or down: within the list, else to the end of the list before it or the start of the one after.
+// `parents` are the list ids in reading order. Returns [toParent, targetId] for moveOnto, or null.
+export const stepTarget = (parents, lists, id, parent, direction) => {
+  const step = direction === 'up' ? -1 : 1;
+  const list = lists[parent] || [];
+  if (!list.includes(id)) return null;
+  const sibling = list[list.indexOf(id) + step];
+  if (sibling !== undefined) return [parent, sibling];
+  const neighbour = parents.includes(parent) ? parents[parents.indexOf(parent) + step] : undefined;
+  if (!lists[neighbour]) return null;
+  return [neighbour, step === 1 ? lists[neighbour][0] ?? null : null];
+};

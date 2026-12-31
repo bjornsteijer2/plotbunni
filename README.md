@@ -237,3 +237,12 @@ VITE_AIHORDE_KEY=your_shared_key_here
 ```
 
 If set, users will have the option to use this shared key by default in the AI Horde settings section.
+
+`.env` is committed to the repository. Put personal keys in `.env.local` instead: git ignores it, and its values replace those in `.env`. Any `VITE_` value is visible to everyone who can open the built app.
+
+### Docker
+
+```bash
+docker build -t plotbunni .
+docker run -p 4173:4173 plotbunni
+```

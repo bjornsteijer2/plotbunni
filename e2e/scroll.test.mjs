@@ -11,12 +11,11 @@ await step('scroll', async () => {
   await tab('Write').click();
   const para = page.getByText('Paragraph 50 of the long scene.').filter({ visible: true }).first();
   await scrollTo(para);
-  const prose = page.locator('.prose:visible', { hasText: 'Paragraph 50' }).first();
   const pb0 = await para.boundingBox(); const clickY = pb0.y + pb0.height / 2;
   await para.click();
   const box = page.locator('textarea:visible').filter({ hasText: 'Paragraph 50' }).first();
   await page.waitForTimeout(1200);
-  const { caretY, at } = await box.evaluate((e) => {
+  const { caretY } = await box.evaluate((e) => {
     const at = e.selectionStart, v = e.value, h = e.style.height, saved = [];
     for (let p = e.parentElement; p; p = p.parentElement) saved.push([p, p.scrollTop]);
     e.value = v.slice(0, at); e.style.height = '0px'; const c = e.scrollHeight; e.value = v; e.style.height = h; e.setSelectionRange(at, at);

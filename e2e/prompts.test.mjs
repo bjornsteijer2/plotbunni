@@ -1,6 +1,6 @@
 import { setup } from './fixtures.mjs';
 
-const { page, context, state, check, step, vis, button, tab, BASE, novel, finish } = await setup({ s1: { synopsis: '' } });
+const { page, state, check, step, vis, tab, BASE, finish } = await setup({ s1: { synopsis: '' } });
 
 
 const settings = () => page.evaluate(() => { for (let i = 0; i < localStorage.length; i++) { const v = localStorage.getItem(localStorage.key(i)); if (v?.includes('taskSettings')) return { key: localStorage.key(i), v: JSON.parse(v) }; } });

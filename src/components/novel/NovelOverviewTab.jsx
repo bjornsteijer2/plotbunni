@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
 import Joyride, { ACTIONS, EVENTS, STATUS } from 'react-joyride';
@@ -22,7 +22,7 @@ import ConfirmModal from '../ui/ConfirmModal';
 import { STYLE_EXAMPLES } from '../../data/styleExamples';
 
 
-const NovelOverviewTab = () => {
+const NovelOverviewTab = ({ onRenamed }) => {
   const { t } = useTranslation();
   const {
     novelId: currentNovelIdFromAppContext,
@@ -106,7 +106,9 @@ const NovelOverviewTab = () => {
       toast({ title: t('novel_overview_toast_error_title'), description: t(description), variant: "destructive" });
     };
     if (novelName !== undefined) {
-      updateNovelMetadata(id, { name: novelName }).catch(failed('novel_overview_toast_error_autosave_name_desc'));
+      updateNovelMetadata(id, { name: novelName })
+        .then(() => onRenamed?.(novelName))
+        .catch(failed('novel_overview_toast_error_autosave_name_desc'));
     }
     updateNovelDetails(details);
   }, 1500);
@@ -490,7 +492,7 @@ const NovelOverviewTab = () => {
   }, [themeMode, activeOsTheme]); // Re-run when theme changes
 
   const handleJoyrideCallback = (data) => {
-    const { action, index, status, type } = data;
+    const { action, status, type } = data;
 
     if ([EVENTS.TOUR_END, EVENTS.STEP_AFTER].includes(type)) {
       // You can also set event.preventDefault() to stop the tour based on conditions
@@ -843,7 +845,6 @@ const NovelOverviewTab = () => {
           currentText={localSynopsis}
           initialQuery={taskSettings[TASK_KEYS.NOVEL_DESC]?.prompt || t('novel_overview_ai_modal_default_synopsis_prompt')}
           novelData={aiSynopsisContext.contextString}
-          novelDataTokens={aiSynopsisContext.estimatedTokens}
           novelDataLevel={aiSynopsisContext.level}
           onAccept={(suggestion) => {
             type(setLocalSynopsis, 'synopsis')(suggestion);

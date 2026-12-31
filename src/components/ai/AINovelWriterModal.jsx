@@ -36,14 +36,13 @@ export const AINovelWriterModal = ({
   novelData, // { actOrder, acts, chapters, scenes, concepts, novelSynopsis (from useData) }
 }) => {
   const { t } = useTranslation();
-  const { updateScene, snapshotScenes, novelSynopsis } = useData(); // Added novelSynopsis from useData
+  const { updateScene, snapshotScenes } = useData();
   const {
     systemPrompt,
     endpointProfiles,
     activeProfileId: globalActiveProfileId,
     taskSettings,
     TASK_KEYS,
-    getActiveProfile, // Added
     resolveEndpointForTask,
   } = useSettings();
 

@@ -7,7 +7,6 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
-  DialogDescription,
   DialogFooter,
 } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
@@ -24,7 +23,7 @@ import {
 import { ChevronDown, ChevronRight, TriangleAlert, Database } from 'lucide-react'; // Or ChevronsUpDown
 import { Progress } from "@/components/ui/progress"; // Added Progress
 import { useSettings } from '../../context/SettingsContext';
-import { tokenCount, removeIndentation } from '../../lib/utils'; // Added tokenCount and removeIndentation
+import { tokenCount } from '../../lib/utils';
 import { getSamplingParams } from '@/lib/samplingParams';
 import { readChatStream } from '@/lib/chatStream';
 import ConfirmModal from '@/components/ui/ConfirmModal';
@@ -38,7 +37,6 @@ export const AISuggestionModal = ({
   fieldLabel,
   initialQuery,
   novelData, // Existing prop, will be the context string
-  novelDataTokens, // New prop for pre-calculated tokens of novelData
   novelDataLevel,  // New prop for the context level achieved
   taskKeyForProfile,
   selectionMode = false, // currentText is a selected passage that the suggestion replaces
@@ -351,7 +349,7 @@ export const AISuggestionModal = ({
         try {
           const errorJson = JSON.parse(errorText);
           detailMessage = errorJson.error?.message || errorJson.message || errorText;
-        } catch (e) {
+        } catch {
           // Keep errorText as detailMessage
         }
         throw new Error(t('ai_suggestion_modal_error_api_generic', { status: response.status, message: detailMessage }));

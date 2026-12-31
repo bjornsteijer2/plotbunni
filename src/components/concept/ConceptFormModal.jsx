@@ -24,7 +24,6 @@ import { useSettings } from '@/context/SettingsContext'; // For AI settings
 import { AISuggestionModal } from '@/components/ai/AISuggestionModal'; // For AI suggestions
 import { useToast } from '@/hooks/use-toast'; // For notifications
 import { getAllNovelMetadata, getNovelData } from '@/lib/indexedDb'; // For fetching novel name and full novel data
-import { tokenCount } from '@/lib/utils'; // For estimating token count
 // import { createConcept } from '@/data/models'; // createConcept is not used here
 // import { defaultConceptTemplates } from '@/data/conceptTemplates'; // Will use conceptTemplates from DataContext
 import ManageTemplatesModal from './ManageTemplatesModal'; // Import ManageTemplatesModal
@@ -56,7 +55,6 @@ const ConceptFormModal = ({ children, open, onOpenChange, conceptToEdit }) => {
   const [isManageTemplatesModalOpen, setIsManageTemplatesModalOpen] = useState(false);
   const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false); // State for AI modal
   const [contextForAI, setContextForAI] = useState('');
-  const [contextTokensForAI, setContextTokensForAI] = useState(0);
 
   const isEditing = Boolean(conceptToEdit);
 
@@ -134,7 +132,6 @@ const ConceptFormModal = ({ children, open, onOpenChange, conceptToEdit }) => {
     if (description) contextString += `Current Description Draft: ${description}\n`;
     
     setContextForAI(contextString);
-    setContextTokensForAI(tokenCount(contextString));
     setIsAISuggestionModalOpen(true);
   };
 
@@ -197,7 +194,6 @@ const ConceptFormModal = ({ children, open, onOpenChange, conceptToEdit }) => {
       resetFormFields(); // This will correctly populate or clear based on isEditing
       // Reset AI context related state if modal is re-opened for a different concept or new
       setContextForAI('');
-      setContextTokensForAI(0);
       // Fetch novel context if modal is opened
       if (open && currentNovelId) {
         // The useEffect for [open, currentNovelId] will handle fetching
@@ -241,7 +237,7 @@ const ConceptFormModal = ({ children, open, onOpenChange, conceptToEdit }) => {
         {children && <DialogTrigger asChild>{children}</DialogTrigger>}
         <DialogContent 
           className="sm:max-w-[525px] overflow-y-auto"
-          onPointerDownOutside={(event) => {
+          onPointerDownOutside={() => {
             // event.preventDefault(); // Allow closing by clicking outside
           }}
         >
@@ -432,7 +428,6 @@ const ConceptFormModal = ({ children, open, onOpenChange, conceptToEdit }) => {
         currentText={description}
         initialQuery={taskSettings[TASK_KEYS.CONCEPT_DESC]?.prompt || defaultConceptDescriptionPrompt}
         novelData={contextForAI}
-        novelDataTokens={contextTokensForAI}
         onAccept={(suggestion) => {
           setDescription(suggestion);
           setIsAISuggestionModalOpen(false);

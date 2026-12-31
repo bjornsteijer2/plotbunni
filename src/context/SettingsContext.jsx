@@ -7,312 +7,10 @@ import {
   lightThemePresets,
   darkThemePresets
 } from '../data/themePresets.js';
-
-const APP_ID = "PLOTBUNNI";
-const SETTINGS_STORAGE_KEY = `${APP_ID}_Settings`;
-
-const DEFAULT_ENDPOINT_VALUES = {
-  endpointUrl: 'https://api.lyonade.net/v1/chat/completions',
-  apiToken: '',
-  modelName: 'default',
-  contextLength: 10512,
-  maxOutputTokens: 1024,
-  // New Optional Parameters
-  temperature: 0.7,
-  top_p: 1.0,
-  presence_penalty: 0.0,
-  frequency_penalty: 0.0,
-  logit_bias: '', // JSON string representation
-  logprobs: false,
-  top_logprobs: null, // Integer or null
-  stop: '', // String or JSON string array
-  seed: null, // Integer or null
-};
-
-// Old endpoint values for migration
-const OLD_ENDPOINT_URLS = ['https://mistral.lyonade.net/v1/chat/completions', 'https://violet.lyonade.net/v1/chat/completions'];
-
-const createDefaultProfile = () => ({
-  id: uuidv4(),
-  name: 'Default',
-  useCustomEndpoint: false,
-  ...DEFAULT_ENDPOINT_VALUES,
-});
-
-const TASK_KEYS = {
-  PLANNER_OUTLINE: 'plannerOutlineWriting',
-  SYNOPSIS: 'synopsisWriting',
-  SCENE_TEXT: 'sceneTextWriting',
-  CHAT: 'chatting',
-  NOVEL_DESC: 'novelDescriptionWriting',
-  CONCEPT_DESC: 'conceptDescriptionWriting', // New task key
-  SUMMARY: 'sceneSummary',
-  CONTINUITY: 'continuityCheck',
-};
-
-const DEFAULT_AI_HORDE_SETTINGS = {
-  apiKey: '',              // '' means anonymous access (sent as '0000000000')
-  useCommunityKey: true,   // when true, uses developer's shared key from .env
-  selectedModelId: null,   // full model ID string for API calls
-  selectedModelName: null, // clean display name
-  contextLength: 4096,     // derived from workers on model selection
-  maxOutputTokens: 512,    // derived from workers on model selection
-  useGlobally: false,      // when true, overrides ALL tasks to use AI Horde
-};
-
-const DEFAULT_TASK_PROMPTS = {
-  [TASK_KEYS.NOVEL_DESC]: "Write a synopsis for this novel in 1 to 2 paragraphs: the protagonist, their goal, the central conflict and the stakes. Use the details provided and keep to the stated genre and tone. Output only the synopsis, with no title or label.",
-  [TASK_KEYS.SYNOPSIS]: "Write a synopsis for the current scene in 2 to 4 sentences: who is involved, what happens, and what changes by the end. Keep it consistent with the outline and concepts. If the scene has no synopsis yet, propose the event that logically comes next. Output only the synopsis.",
-  [TASK_KEYS.SCENE_TEXT]: "Write the full prose for the current scene, following its synopsis. Cover only the events in that synopsis; do not move on to later events. Continue naturally from the preceding scenes without repeating or recapping them. Match the established point of view, tense, tone and character voices. Show events through action and dialogue rather than summary. Output only the story text, with no title or commentary.",
-  [TASK_KEYS.CHAT]: "Engage in a helpful conversation about the novel, offering ideas, answering questions, or discussing plot points.",
-  [TASK_KEYS.SUMMARY]: "Summarise this scene in under 100 words: who is present, what happens and what changes. Output only the summary.",
-  [TASK_KEYS.CONTINUITY]: "List statements in the scene that contradict the concepts or earlier events. Reply with a JSON list of objects with quote, conflictsWith and explanation. Reply [] if there are none.",
-  [TASK_KEYS.CONCEPT_DESC]: "Write a concise description of this concept in under 150 words. State concrete facts a writer needs for consistency: appearance or nature, personality or function, relationships and role in the story. Do not contradict existing concepts. Output only the description.",
-  [TASK_KEYS.PLANNER_OUTLINE]:
-    `Create a plot outline based on the novel synopsis provided. Use plain text, no markdown. Indent with 4 spaces per level: act (none), chapter (4), scene (8), scene synopsis (12). Number acts and chapters consecutively. Output only the outline, with no introduction or closing remarks.
-
-Act 1: The Beginning
-    Chapter 1: A New Dawn
-        Scene 1: Sunrise
-            The sun rises over the sleepy town.`,
-};
-
-// Earlier defaults. A saved prompt still equal to one was never edited, so it follows the new default.
-const PREVIOUS_DEFAULT_PROMPTS = {
-  [TASK_KEYS.NOVEL_DESC]: ["Write the synopsis for my novel. Don't include title or any other text or labels!"],
-  [TASK_KEYS.SYNOPSIS]: ["write the synopsis for the next chapter scene. Do not write the chapter or scene title.", "write the synopsis for the next chapter scene."],
-  [TASK_KEYS.SCENE_TEXT]: ["Based on the provided scene synopsis and context, write the full text for this scene. Do not write the chapter or scene title.", "Based on the provided scene synopsis and context, write the full text for this scene."],
-  [TASK_KEYS.CONCEPT_DESC]: ["Based on the provided concept name and details, write a compelling description for this concept. Focus on its key attributes and role. Do not write the concept name or any other labels."],
-  [TASK_KEYS.PLANNER_OUTLINE]:
-    [`Generate a comprehensive plot outline for a new novel based on the synopsis above. NO markdown, plaintext only!
-Use indentation (tabs or spaces) to define acts, chapters, and scenes. Example: Act (no indent), Chapter (1 indent), Scene (2 indents), Synopsis (3 indents). Example format:
-Act 1: The Beginning
-    Chapter 1: A New Dawn
-        Scene 1: Sunrise
-            The sun rises over the sleepy town.
-            Birds begin to chirp.
-        Scene 2: The Mysterious Letter
-            A mysterious letter arrives.
-    Chapter 2: The Journey Starts
-        Scene 1: Packing Up
-            Our hero packs their bags.
-Act 2: The Middle
-    Chapter 3: Challenges
-        Scene 1: The First Obstacle
-            A difficult challenge is presented.
-Act 1: The Beginning
-    Chapter 4: A New Dawn
-        Scene 1: Sunrise
-            The sun rises over the sleepy town.
-            Birds begin to chirp.
-        Scene 2: The Mysterious Letter
-            A mysterious letter arrives.
-    Chapter 5: The Journey Starts
-        Scene 1: Packing Up
-            Our hero packs their bags.
-Act 2: The Middle
-    Chapter 6: Challenges
-        Scene 1: The First Obstacle
-            A difficult challenge is presented.`],
-};
-
-const createDefaultTaskSettings = (defaultProfileId = null) => ({
-  [TASK_KEYS.PLANNER_OUTLINE]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.PLANNER_OUTLINE],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.SYNOPSIS]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.SYNOPSIS],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.SCENE_TEXT]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.SCENE_TEXT],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.CHAT]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.CHAT],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.NOVEL_DESC]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.NOVEL_DESC],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.CONCEPT_DESC]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.CONCEPT_DESC],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.SUMMARY]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.SUMMARY],
-    useAiHorde: false,
-  },
-  [TASK_KEYS.CONTINUITY]: {
-    profileId: defaultProfileId,
-    prompt: DEFAULT_TASK_PROMPTS[TASK_KEYS.CONTINUITY],
-    useAiHorde: false,
-  }
-});
-
-
-// --- Helper Functions ---
-
-// --- HSL Color Utility Functions (Module Scope) ---
-
-// Helper to parse various HSL string formats to an HSL object {h, s, l}
-// Handles "H S% L%", "H.D S.D% L.D%", and "hsl(H, S%, L%)"
-// Returns null on failure to parse.
-const robustParseHslString = (hslString) => {
-  if (!hslString || typeof hslString !== 'string') return null;
-  let match = hslString.match(/hsl\(\s*(\d+(\.\d+)?)\s*,\s*(\d+(\.\d+)?)%\s*,\s*(\d+(\.\d+)?)%\s*\)/i);
-  if (match) {
-    return {
-      h: parseFloat(match[1]),
-      s: parseFloat(match[3]),
-      l: parseFloat(match[5]),
-    };
-  }
-  // Matches "210 40% 50%" or "210.5 40.5% 50.5%"
-  match = hslString.match(/(\d+(\.\d+)?)\s+(\d+(\.\d+)?)%\s+(\d+(\.\d+)?)%/i);
-  if (match) {
-    return {
-      h: parseFloat(match[1]),
-      s: parseFloat(match[3]),
-      l: parseFloat(match[5]),
-    };
-  }
-  // console.warn("Could not parse HSL string:", hslString);
-  return null;
-};
-
-// Helper to format HSL object {h, s, l} to canonical "H.D S.D% L.D%" string
-const formatHslObjectToCanonicalString = (hslObject) => {
-  if (!hslObject || typeof hslObject.h === 'undefined' || typeof hslObject.s === 'undefined' || typeof hslObject.l === 'undefined') {
-    // console.warn("Invalid HSL object for formatting:", hslObject);
-    return "0.0 0.0% 0.0%"; // Fallback
-  }
-  const h = ((Number(hslObject.h) % 360) + 360) % 360;
-  const s = Math.max(0, Math.min(100, Number(hslObject.s)));
-  const l = Math.max(0, Math.min(100, Number(hslObject.l)));
-  return `${h.toFixed(1)} ${s.toFixed(1)}% ${l.toFixed(1)}%`;
-};
-
-// Helper to compare two HSL objects with tolerance
-const compareHslObjects = (hsl1, hsl2, hTol = 1, slTol = 1) => {
-  if (!hsl1 || !hsl2) return false;
-  const h1Norm = ((Number(hsl1.h) % 360) + 360) % 360;
-  const h2Norm = ((Number(hsl2.h) % 360) + 360) % 360;
-  const hueDiff = Math.abs(h1Norm - h2Norm);
-  const hMatch = Math.min(hueDiff, 360 - hueDiff) <= hTol;
-  const sMatch = Math.abs(Number(hsl1.s) - Number(hsl2.s)) <= slTol;
-  const lMatch = Math.abs(Number(hsl1.l) - Number(hsl2.l)) <= slTol;
-  return hMatch && sMatch && lMatch;
-};
-
-// Helper to compare two sets of HSL color objects
-const areColorsObjectsEqual = (objSet1, objSet2) => {
-  if (!objSet1 || !objSet2) return objSet1 === objSet2; // Both null/undefined or not
-  const keys1 = Object.keys(objSet1);
-  const keys2 = Object.keys(objSet2);
-  if (keys1.length === 0 && keys2.length === 0) return true;
-  if (keys1.length !== keys2.length) return false;
-
-  for (const key of keys1) {
-    if (!objSet2.hasOwnProperty(key)) return false;
-    if (!compareHslObjects(objSet1[key], objSet2[key])) {
-      return false;
-    }
-  }
-  return true;
-};
-
-
-const loadSettings = () => {
-  try {
-    const storedSettings = localStorage.getItem(SETTINGS_STORAGE_KEY);
-    if (storedSettings) {
-      const parsed = JSON.parse(storedSettings);
-      // Basic validation/migration
-      const validProfiles = (parsed.endpointProfiles && Array.isArray(parsed.endpointProfiles) && parsed.endpointProfiles.length > 0)
-        ? parsed.endpointProfiles
-        : [createDefaultProfile()];
-
-      const defaultProfileIdForTasks = validProfiles[0].id;
-
-      let taskSettings = parsed.taskSettings || createDefaultTaskSettings(defaultProfileIdForTasks);
-
-      // Ensure all task keys exist and have valid profile IDs
-      Object.values(TASK_KEYS).forEach(taskKey => {
-        if (!taskSettings[taskKey]) {
-          taskSettings[taskKey] = {
-            profileId: defaultProfileIdForTasks,
-            prompt: DEFAULT_TASK_PROMPTS[taskKey] || "",
-            useAiHorde: false,
-          };
-        } else {
-          if (!taskSettings[taskKey].profileId || !validProfiles.find(p => p.id === taskSettings[taskKey].profileId)) {
-            taskSettings[taskKey].profileId = defaultProfileIdForTasks;
-          }
-          if (typeof taskSettings[taskKey].prompt !== 'string') {
-            taskSettings[taskKey].prompt = DEFAULT_TASK_PROMPTS[taskKey] || "";
-          }
-          const savedPrompt = taskSettings[taskKey].prompt.replace(/\r\n/g, '\n');
-          if (PREVIOUS_DEFAULT_PROMPTS[taskKey]?.some(old => old.replace(/\r\n/g, '\n') === savedPrompt)) {
-            taskSettings[taskKey].prompt = DEFAULT_TASK_PROMPTS[taskKey];
-          }
-          // Migrate: add useAiHorde if missing
-          if (typeof taskSettings[taskKey].useAiHorde !== 'boolean') {
-            taskSettings[taskKey].useAiHorde = false;
-          }
-        }
-      });
-
-      // Load AI Horde settings with migration defaults
-      const aiHordeSettings = parsed.aiHordeSettings
-        ? { ...DEFAULT_AI_HORDE_SETTINGS, ...parsed.aiHordeSettings }
-        : { ...DEFAULT_AI_HORDE_SETTINGS };
-
-      return {
-        endpointProfiles: validProfiles,
-        themeMode: parsed.themeMode || 'system',
-        userLightColors: parsed.userLightColors || { ...defaultLightPreset.colors },
-        userDarkColors: parsed.userDarkColors || { ...defaultDarkPreset.colors },
-        fontFamily: parsed.fontFamily || DEFAULT_FONT_FAMILY,
-        fontSize: parsed.fontSize || DEFAULT_FONT_SIZE,
-        taskSettings: taskSettings,
-        systemPrompt: parsed.systemPrompt || "You are an experienced creative writing assistant",
-        showAiFeatures: parsed.showAiFeatures !== undefined ? parsed.showAiFeatures : true,
-        language: parsed.language || 'en', // Load language
-        savedPrompts: parsed.savedPrompts || [],
-        aiHordeSettings,
-      };
-    }
-  } catch (error) {
-    console.error("Error loading settings from localStorage:", error);
-  }
-  // Return default structure if loading fails or no settings found
-  const defaultProfiles = [createDefaultProfile()];
-  const defaultProfileId = defaultProfiles[0].id;
-  return {
-    endpointProfiles: defaultProfiles,
-    themeMode: 'system',
-    userLightColors: { ...defaultLightPreset.colors },
-    userDarkColors: { ...defaultDarkPreset.colors },
-    fontFamily: DEFAULT_FONT_FAMILY,
-    fontSize: DEFAULT_FONT_SIZE,
-    taskSettings: createDefaultTaskSettings(defaultProfileId),
-    systemPrompt: "You are an experienced creative writing assistant",
-    showAiFeatures: true,
-    language: 'en', // Default language if loading fails
-    savedPrompts: [],
-    aiHordeSettings: { ...DEFAULT_AI_HORDE_SETTINGS },
-  };
-};
+import {
+  SETTINGS_STORAGE_KEY, DEFAULT_FONT_FAMILY, DEFAULT_FONT_SIZE, DEFAULT_ENDPOINT_VALUES, OLD_ENDPOINT_URLS,
+  createDefaultProfile, TASK_KEYS, DEFAULT_AI_HORDE_SETTINGS, DEFAULT_TASK_PROMPTS, createDefaultTaskSettings, loadSettings,
+} from '../lib/loadSettings.js';
 
 const saveSettings = (settings) => {
   try {
@@ -335,8 +33,6 @@ export const AVAILABLE_FONTS = [
   { id: 'SourceSans3', name: 'Source Sans 3', stack: '"Source Sans 3", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"' },
   { id: 'Poppins', name: 'Poppins', stack: '"Poppins", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji"' },
 ];
-const DEFAULT_FONT_FAMILY = AVAILABLE_FONTS[0].id; // Inter
-const DEFAULT_FONT_SIZE = 16; // in pixels
 
 export const SettingsProvider = ({ children }) => {
   const [endpointProfiles, setEndpointProfiles] = useState([]);
@@ -374,7 +70,7 @@ export const SettingsProvider = ({ children }) => {
 
   // Load settings on initial mount
   useEffect(() => {
-    const loaded = loadSettings();
+    const loaded = loadSettings(localStorage);
 
     // Check for profiles using the old endpoint URL and update them
     const updatedProfiles = loaded.endpointProfiles.map(profile => {
@@ -398,7 +94,7 @@ export const SettingsProvider = ({ children }) => {
     setEndpointProfiles(updatedProfiles);
     // Ensure activeProfileId is valid or set to the first profile
     const firstProfileId = updatedProfiles.length > 0 ? updatedProfiles[0].id : null;
-    setActiveProfileId(updatedProfiles.find(p => p.id === activeProfileId) ? activeProfileId : firstProfileId);
+    setActiveProfileId(loaded.activeProfileId);
 
     setThemeModeState(loaded.themeMode);
     setUserLightColorsState(loaded.userLightColors);
@@ -418,7 +114,6 @@ export const SettingsProvider = ({ children }) => {
 
     // Ensure task settings have valid profile IDs after profiles are loaded
     const updatedTaskSettings = { ...loaded.taskSettings };
-    let settingsUpdated = false;
     Object.values(TASK_KEYS).forEach(taskKey => {
       if (!updatedTaskSettings[taskKey] || !updatedTaskSettings[taskKey].profileId || !updatedProfiles.find(p => p.id === updatedTaskSettings[taskKey].profileId)) {
         updatedTaskSettings[taskKey] = {
@@ -426,7 +121,6 @@ export const SettingsProvider = ({ children }) => {
           prompt: updatedTaskSettings[taskKey]?.prompt || DEFAULT_TASK_PROMPTS[taskKey],
           profileId: firstProfileId,
         };
-        settingsUpdated = true;
       }
     });
     setTaskSettings(updatedTaskSettings);
@@ -439,6 +133,7 @@ export const SettingsProvider = ({ children }) => {
     if (isLoaded) {
       saveSettings({
         endpointProfiles,
+        activeProfileId,
         themeMode,
         userLightColors,
         userDarkColors,
@@ -452,7 +147,7 @@ export const SettingsProvider = ({ children }) => {
         aiHordeSettings,
       });
     }
-  }, [endpointProfiles, themeMode, userLightColors, userDarkColors, fontFamily, fontSize, taskSettings, systemPrompt, showAiFeatures, language, savedPrompts, aiHordeSettings, isLoaded]); // Add language to dependencies
+  }, [endpointProfiles, activeProfileId, themeMode, userLightColors, userDarkColors, fontFamily, fontSize, taskSettings, systemPrompt, showAiFeatures, language, savedPrompts, aiHordeSettings, isLoaded]); // Add language to dependencies
 
   // OS theme listener
   useEffect(() => {
@@ -499,201 +194,6 @@ export const SettingsProvider = ({ children }) => {
       document.documentElement.classList.remove('dark');
     }
   }, [themeMode, userLightColors, userDarkColors, activeOsTheme, fontFamily, fontSize, isLoaded]);
-
-  // Effect to guess theme based on current CSS and align state
-  useEffect(() => {
-    if (!isLoaded) return;
-
-    const getComputedCssThemeObjects = () => {
-      const colors = {};
-      // Assuming defaultLightPreset.colors has all the standard CSS variable keys
-      const colorKeys = Object.keys(defaultLightPreset.colors);
-      if (colorKeys.length === 0) return null; // No keys to check
-
-      for (const key of colorKeys) {
-        const rawValue = getComputedStyle(document.documentElement).getPropertyValue(`--${key}`).trim();
-        if (rawValue) {
-          const parsedHsl = robustParseHslString(rawValue);
-          if (parsedHsl) {
-            colors[key] = parsedHsl;
-          } else {
-            // console.warn(`Failed to parse CSS variable --${key}: '${rawValue}' during guessing.`);
-            return null; // Bail out if any color is unparsable
-          }
-        } else {
-          // console.warn(`CSS variable --${key} not found during guessing.`);
-          return null; // CSS variable not set, cannot reliably guess
-        }
-      }
-      return Object.keys(colors).length === colorKeys.length ? colors : null;
-    };
-
-    const currentCssColorObjects = getComputedCssThemeObjects();
-
-    if (!currentCssColorObjects) {
-      // console.log("Theme guessing: Could not reliably read current CSS theme colors or they are not fully set/parsable.");
-      return;
-    }
-
-    // Helper to compare live CSS HSL objects with preset HSL strings
-    // This function is now defined inside useEffect, but it uses module-scope robustParseHslString and compareHslObjects
-    const compareCssObjectsWithPresetStrings = (cssObjects, presetStrings) => {
-      const cssKeys = Object.keys(cssObjects);
-      const presetKeys = Object.keys(presetStrings);
-      if (cssKeys.length === 0 || cssKeys.length !== presetKeys.length) return false;
-
-      for (const key of cssKeys) {
-        if (!presetStrings.hasOwnProperty(key)) return false;
-        const presetHslObject = robustParseHslString(presetStrings[key]); // Uses module-scope robustParseHslString
-        if (!presetHslObject || !compareHslObjects(cssObjects[key], presetHslObject)) { // Uses module-scope compareHslObjects
-          return false;
-        }
-      }
-      return true;
-    };
-
-    let newThemeMode = themeMode;
-    let newLightColors = userLightColors; // These are string objects
-    let newDarkColors = userDarkColors;   // These are string objects
-    let stateChanged = false;
-
-    if (themeMode === 'system') {
-      const targetPresets = activeOsTheme === 'dark' ? darkThemePresets : lightThemePresets;
-      const targetDefaultPresetColors = activeOsTheme === 'dark' ? defaultDarkPreset.colors : defaultLightPreset.colors;
-      const currentUserColorsForOS = activeOsTheme === 'dark' ? userDarkColors : userLightColors;
-
-      let matchedPreset = targetPresets.find(p => compareCssObjectsWithPresetStrings(currentCssColorObjects, p.colors));
-
-      if (matchedPreset) {
-        const effectiveMode = activeOsTheme === 'dark' ? 'dark' : 'light';
-        if (themeMode !== effectiveMode) {
-          newThemeMode = effectiveMode;
-          stateChanged = true;
-        }
-        if (activeOsTheme === 'dark') {
-          if (!compareCssObjectsWithPresetStrings(currentCssColorObjects, userDarkColors)) { // Check if update is needed
-            newDarkColors = { ...matchedPreset.colors }; // preset colors are strings
-            stateChanged = true;
-          }
-        } else { // light
-          if (!compareCssObjectsWithPresetStrings(currentCssColorObjects, userLightColors)) {
-            newLightColors = { ...matchedPreset.colors };
-            stateChanged = true;
-          }
-        }
-      } else if (compareCssObjectsWithPresetStrings(currentCssColorObjects, targetDefaultPresetColors)) {
-        const effectiveMode = activeOsTheme === 'dark' ? 'dark' : 'light';
-        if (themeMode !== effectiveMode) {
-          newThemeMode = effectiveMode;
-          stateChanged = true;
-        }
-        if (activeOsTheme === 'dark') {
-          if (!compareCssObjectsWithPresetStrings(currentCssColorObjects, userDarkColors)) {
-            newDarkColors = { ...targetDefaultPresetColors };
-            stateChanged = true;
-          }
-        } else { // light
-          if (!compareCssObjectsWithPresetStrings(currentCssColorObjects, userLightColors)) {
-            newLightColors = { ...targetDefaultPresetColors };
-            stateChanged = true;
-          }
-        }
-      } else {
-        // CSS doesn't match any known preset for the current OS theme.
-        // Check if it matches the current user colors for this OS theme.
-        const currentUserColorsForOSObjects = {};
-        for (const key in currentUserColorsForOS) {
-          currentUserColorsForOSObjects[key] = robustParseHslString(currentUserColorsForOS[key]);
-        }
-        if (!areColorsObjectsEqual(currentCssColorObjects, currentUserColorsForOSObjects)) {
-          // Live CSS is some custom theme not reflected in state for this OS theme. Adopt it.
-          const liveCssAsStrings = {};
-          for (const key in currentCssColorObjects) {
-            liveCssAsStrings[key] = formatHslObjectToCanonicalString(currentCssColorObjects[key]);
-          }
-          if (activeOsTheme === 'dark') {
-            newDarkColors = liveCssAsStrings;
-          } else {
-            newLightColors = liveCssAsStrings;
-          }
-          stateChanged = true;
-          // console.log(`System mode (${activeOsTheme}): Adopted live custom CSS into user colors.`);
-        }
-      }
-    } else { // themeMode is 'light' or 'dark'
-      const currentPresets = themeMode === 'dark' ? darkThemePresets : lightThemePresets;
-      const currentUserColors = themeMode === 'dark' ? userDarkColors : userLightColors;
-
-      let matchedPreset = currentPresets.find(p => compareCssObjectsWithPresetStrings(currentCssColorObjects, p.colors));
-
-      if (matchedPreset) {
-        // CSS matches a known preset for the current explicit mode.
-        // Check if current userColors state already reflects this preset.
-        const currentPresetColorsObjects = {};
-        for (const key in matchedPreset.colors) currentPresetColorsObjects[key] = robustParseHslString(matchedPreset.colors[key]);
-
-        const currentUserColorsObjects = {};
-        for (const key in currentUserColors) currentUserColorsObjects[key] = robustParseHslString(currentUserColors[key]);
-
-        if (!areColorsObjectsEqual(currentUserColorsObjects, currentPresetColorsObjects)) {
-          if (themeMode === 'dark') {
-            newDarkColors = { ...matchedPreset.colors };
-          } else { // light
-            newLightColors = { ...matchedPreset.colors };
-          }
-          stateChanged = true;
-          // console.log(`${themeMode} mode: CSS matches preset ${matchedPreset.name}, updated user colors.`);
-        }
-      } else {
-        // CSS does not match any known preset for the current explicit mode.
-        // This means CSS is some custom theme. Check if state reflects this custom theme.
-        const currentUserColorsObjects = {};
-        for (const key in currentUserColors) currentUserColorsObjects[key] = robustParseHslString(currentUserColors[key]);
-
-        if (!areColorsObjectsEqual(currentCssColorObjects, currentUserColorsObjects)) {
-          // Live CSS is custom and different from state. Update state to reflect live CSS.
-          const liveCssAsStrings = {};
-          for (const key in currentCssColorObjects) {
-            liveCssAsStrings[key] = formatHslObjectToCanonicalString(currentCssColorObjects[key]);
-          }
-          if (themeMode === 'dark') {
-            newDarkColors = liveCssAsStrings;
-          } else { // light
-            newLightColors = liveCssAsStrings;
-          }
-          stateChanged = true;
-          // console.log(`${themeMode} mode: Adopted live custom CSS into user colors.`);
-        }
-      }
-    }
-
-    if (stateChanged) {
-      if (newThemeMode !== themeMode) setThemeModeState(newThemeMode);
-
-      // For color objects, compare properly before setting to avoid unnecessary re-renders/saves
-      const currentLightColorsObjects = {};
-      for (const key in userLightColors) currentLightColorsObjects[key] = robustParseHslString(userLightColors[key]);
-      const newLightColorsObjects = {};
-      for (const key in newLightColors) newLightColorsObjects[key] = robustParseHslString(newLightColors[key]);
-
-      if (!areColorsObjectsEqual(currentLightColorsObjects, newLightColorsObjects)) {
-        setUserLightColorsState(newLightColors);
-      }
-
-      const currentDarkColorsObjects = {};
-      for (const key in userDarkColors) currentDarkColorsObjects[key] = robustParseHslString(userDarkColors[key]);
-      const newDarkColorsObjects = {};
-      for (const key in newDarkColors) newDarkColorsObjects[key] = robustParseHslString(newDarkColors[key]);
-
-      if (!areColorsObjectsEqual(currentDarkColorsObjects, newDarkColorsObjects)) {
-        setUserDarkColorsState(newDarkColors);
-      }
-    }
-  }, [
-    isLoaded, activeOsTheme, themeMode, userLightColors, userDarkColors,
-    setThemeModeState, setUserLightColorsState, setUserDarkColorsState
-  ]);
-
 
   // --- Theme Management Functions ---
 

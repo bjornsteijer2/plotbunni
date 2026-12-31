@@ -14,12 +14,12 @@ import { Textarea } from '@/components/ui/textarea';
 import { useData } from '../../context/DataContext';
 import { getAllNovelMetadata } from '@/lib/indexedDb'; // Import getAllNovelMetadata
 import { createAct, createChapter, createScene } from '@/data/models';
+import ConfirmModal from '@/components/ui/ConfirmModal';
 import { WandSparkles } from 'lucide-react';
 import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { useSettings } from '../../context/SettingsContext';
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
-import { tokenCount } from '../../lib/utils'; // Added tokenCount
 
 const EXAMPLE_OUTLINE = `Act 1: The Beginning
     Chapter 1: A New Dawn
@@ -42,8 +42,9 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
   const [error, setError] = useState('');
   const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
   const [replaceExisting, setReplaceExisting] = useState(false);
+  const [pendingActs, setPendingActs] = useState(null); // waiting for "yes, delete the old plan"
   const { taskSettings, TASK_KEYS, showAiFeatures } = useSettings();
-  const { synopsis: novelSynopsis, currentNovelId } = useData(); // Get currentNovelId
+  const { synopsis: novelSynopsis, currentNovelId, actOrder, totalWords } = useData(); // Get currentNovelId
   const [novelName, setNovelName] = useState(''); // State for novel name
 
   useEffect(() => {
@@ -96,6 +97,11 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
     return level;
   };
 
+  const finish = (acts) => {
+    onImportConfirm(acts, replaceExisting);
+    onOpenChange(false);
+  };
+
   const handleImport = () => {
     setError('');
     const lines = outlineText.split('\n').filter(line => line.trim() !== '');
@@ -112,7 +118,6 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
 
     try {
       for (const line of lines) {
-        const trimmedLine = line.trimStart();
         const content = line.trim();
         const level = getIndentationLevel(line, indentation.type, indentation.count);
 
@@ -145,8 +150,8 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
         return;
       }
       
-      onImportConfirm(newActs, replaceExisting);
-      onOpenChange(false);
+      if (replaceExisting && actOrder.length > 0) setPendingActs(newActs);
+      else finish(newActs);
     } catch (e) {
       setError(e.message || t('import_outline_modal_error_parsing'));
       console.error("Parsing error:", e);
@@ -155,7 +160,6 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
 
   const novelDataContextForAI = 
     `${novelName ? `Novel Name: ${novelName}\n` : ''}${novelSynopsis ? `Synopsis: ${novelSynopsis}` : ''}`.trim();
-  const novelDataTokensForAI = tokenCount(novelDataContextForAI);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -209,6 +213,13 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
           </Button>
         </DialogFooter>
       </DialogContent>
+      <ConfirmModal
+        open={pendingActs !== null}
+        onOpenChange={(isOpen) => !isOpen && setPendingActs(null)}
+        title={t('import_outline_modal_confirm_replace_title')}
+        description={t('import_outline_modal_confirm_replace_desc', { words: totalWords.toLocaleString('en-US') })}
+        onConfirm={() => finish(pendingActs)}
+      />
       {isAISuggestionModalOpen && (
         <AISuggestionModal
           isOpen={isAISuggestionModalOpen}
@@ -216,7 +227,6 @@ const ImportOutlineModal = ({ open, onOpenChange, onImportConfirm }) => {
           currentText={outlineText === EXAMPLE_OUTLINE ? '' : outlineText}
           initialQuery={taskSettings[TASK_KEYS.PLANNER_OUTLINE]?.prompt || t('import_outline_modal_ai_initial_query')}
           novelData={novelDataContextForAI}
-          novelDataTokens={novelDataTokensForAI}
           novelDataLevel={0} // Level 0 for simple, non-retry context
           onAccept={(suggestion) => {
             setOutlineText(suggestion);

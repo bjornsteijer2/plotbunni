@@ -1,6 +1,7 @@
 import { tokenCount } from './utils.js';
 import { fitContext } from './fitContext.js';
 import { contextTextFor } from './summaries.js';
+import { matchConcepts } from './conceptMatch.js';
 
 const SAFETY_BUFFER = 100; // Tokens reserved for safety, model variations, etc.
 
@@ -28,7 +29,7 @@ export const generateContextWithRetry = async ({
   userQueryText,
 }) => {
   const { actOrder, acts, chapters, scenes: originalScenes, concepts, novelDetails, currentGeneratedContents } = baseData;
-  const { targetChapterId, targetSceneId, currentSceneText, forSynopsis } = targetData;
+  const { targetChapterId, targetSceneId, forSynopsis } = targetData;
 
   // Create effective scenes object by merging original scenes with currently generated content
   const scenes = { ...(originalScenes || {}) };
@@ -51,7 +52,7 @@ export const generateContextWithRetry = async ({
     };
   }
 
-  const fixedTokens = tokenCount(systemPromptText) + tokenCount(userQueryText);
+  const fixedTokens = tokenCount(systemPromptText) + tokenCount(userQueryText) + tokenCount(targetData.currentSceneText);
   const maxTokensForNovelDataContext = aiProfile.contextLength - aiProfile.maxOutputTokens - fixedTokens - SAFETY_BUFFER;
 
   if (maxTokensForNovelDataContext <= 0) {
@@ -71,7 +72,7 @@ export const generateContextWithRetry = async ({
       // The outline alone does not say which scene a synopsis is wanted for.
       if (forSynopsis) parts.tail = describeSynopsisTarget(acts, chapters, scenes, targetChapterId, targetSceneId);
     } else if (strategy === 'sceneText') {
-      const build = (from) => buildSceneTextContext_L1(actOrder, acts, chapters, from, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      const build = (from) => buildSceneTextContext_L1(actOrder, acts, chapters, from, concepts, novelDetails, targetChapterId, targetSceneId);
       parts = build(scenes);
       const shortened = summariseOlderScenes(parts, maxTokensForNovelDataContext, { actOrder, acts, chapters, scenes, summaries: baseData.summaries, targetSceneId });
       if (shortened) parts = build(shortened);
@@ -171,7 +172,7 @@ function describeSynopsisTarget(acts, chapters, scenes, chapterId, sceneId) {
     : `\n\nCURRENT SCENE: a new scene at the end of ${where}. It has no synopsis yet.`;
 }
 
-function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText) {
+function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId) {
   let context = "CONTEXT FOR SCENE WRITING:\n";
   context += buildNovelMetadataString(novelDetails);
   
@@ -228,34 +229,9 @@ function buildConceptDetails(concepts, trimDescription = false, scenes = null, t
 
         if (includeConceptsFromThisScene && scene) {
           let conceptIdsForPromptFromThisScene = new Set();
-          if (scene.autoUpdateContext === true && concepts && concepts.length > 0) {
-            const autoDetectedConceptIds = new Set();
-            concepts.forEach(concept => {
-              const termsToSearch = [];
-              if (concept.name && concept.name.trim() !== "") {
-                termsToSearch.push(concept.name.trim());
-              }
-              if (concept.aliases && concept.aliases.length > 0) {
-                concept.aliases.forEach(alias => {
-                  if (alias && alias.trim() !== "") {
-                    termsToSearch.push(alias.trim());
-                  }
-                });
-              }
-              let foundInText = false;
-              for (const term of termsToSearch) {
-                const escapedTerm = term.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-                const regex = new RegExp(`\\b${escapedTerm}\\b`, 'i');
-                if ((scene.synopsis && regex.test(scene.synopsis)) || (scene.content && regex.test(scene.content))) {
-                  foundInText = true;
-                  break;
-                }
-              }
-              if (foundInText) {
-                autoDetectedConceptIds.add(concept.id);
-              }
-            });
-            autoDetectedConceptIds.forEach(id => conceptIdsForPromptFromThisScene.add(id));
+          // Concepts added after the scene was last saved are found here.
+          if (scene.autoUpdateContext === true && concepts) {
+            matchConcepts(`${scene.synopsis || ''} ${scene.content || ''}`, concepts).forEach(id => conceptIdsForPromptFromThisScene.add(id));
           }
 
           if (scene.context && scene.context.length > 0) {
@@ -310,8 +286,11 @@ function buildStructuralOutline(
   targetChapterId, targetSceneId,
   includeSynopses = true,
   includeSceneText = false, 
+  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
   focusPreviousChapterOnly = false, 
+  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
   allPreviousChapterSynopses = false, 
+  // eslint-disable-next-line no-unused-vars -- kept while the unused options are under review
   currentChapterStructureOnly = false 
 ) {
   let outline = "";

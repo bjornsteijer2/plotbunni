@@ -13,8 +13,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { useData } from '@/context/DataContext';
-import { createConceptTemplate } from '@/data/models'; // We'll use this if creating a new one
 
 const TemplateFormModal = ({ open, onOpenChange, templateToEdit, onSave }) => {
   const { t } = useTranslation();

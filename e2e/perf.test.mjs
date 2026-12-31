@@ -2,7 +2,7 @@ import { setup } from './fixtures.mjs';
 
 // 200,000 words. Guards against a regression: the editor itself already stalls about 1 s here.
 const extra = Object.fromEntries(['s1', 's2', 's3', 's4'].map((id) => [id, { content: 'The quick brown fox jumps over the lazy dog again. '.repeat(5000).trim() }]));
-const { page, check, step, data, until, tab, finish } = await setup(extra);
+const { page, check, step, until, tab, finish } = await setup(extra);
 
 await step('typing', async () => {
   await tab('Write').click();

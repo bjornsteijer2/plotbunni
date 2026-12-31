@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import JSZip from 'jszip';
 import { setup } from './fixtures.mjs';
 
-const { page, check, step, button, vis, finish } = await setup({ s1: { content: '## Morning\n\n    *Alice* & <Bob> woke.\n\n- one' } });
+const { page, check, step, vis, finish } = await setup({ s1: { content: '## Morning\n\n    *Alice* & <Bob> woke.\n\n- one' } });
 
 await step('epub', async () => {
   await vis('button:has-text("Export")').click();

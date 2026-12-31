@@ -22,6 +22,7 @@ test('special characters are escaped and control characters dropped', async () =
   const chapter = await text(zip, 'OEBPS/chapter1.xhtml');
   assert.match(chapter, /x &lt; y/);
   assert.match(chapter, /1 &lt; 2 &amp; 3 &gt; 2/);
+  // eslint-disable-next-line no-control-regex -- the control characters are the point
   assert.doesNotMatch(chapter, /\u0007|<script/);
   const opf = await text(zip, 'OEBPS/content.opf');
   assert.match(opf, /<dc:title>A &amp; &lt;B&gt;<\/dc:title>/);

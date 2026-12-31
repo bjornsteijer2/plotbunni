@@ -11,7 +11,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { X, ChevronDown, ChevronRight, Send, Bot, User, TriangleAlert, Database, RefreshCcw, StopCircle, Edit2, Check, XCircle, Settings2, Trash2, RotateCcw } from 'lucide-react';
+import { ChevronDown, ChevronRight, Send, Bot, User, TriangleAlert, Database, RefreshCcw, StopCircle, Edit2, Check, XCircle, Settings2, Trash2, RotateCcw } from 'lucide-react';
 import { Progress } from "@/components/ui/progress";
 import {
   Collapsible,
@@ -27,7 +27,7 @@ import { tokenCount, cn } from '../../lib/utils';
 import { generateContextWithRetry } from '../../lib/aiContextUtils';
 import { getSamplingParams } from '@/lib/samplingParams';
 import { setExtra, loadChat } from '@/lib/indexedDb';
-import { savable, toPayload } from '@/lib/chatHistory';
+import { savable, toPayload, trimHistory } from '@/lib/chatHistory';
 import { useToast } from '@/hooks/use-toast';
 
 const DEFAULT_SCENE_OPTION_VALUE = "__default__";
@@ -63,7 +63,7 @@ export const AIChatModal = ({
   onResetChat,
 }) => {
   const { t } = useTranslation();
-  const { systemPrompt, endpointProfiles, activeProfileId: globalActiveProfileId, taskSettings, TASK_KEYS, getActiveProfile, resolveEndpointForTask } = useSettings();
+  const { systemPrompt, endpointProfiles, activeProfileId: globalActiveProfileId, taskSettings, TASK_KEYS, resolveEndpointForTask } = useSettings();
   const { currentNovelId, summaries, actOrder, acts, chapters, scenes, concepts, synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone } = useData();
   const novelDetails = useMemo(
     () => ({ synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone }),
@@ -133,6 +133,7 @@ export const AIChatModal = ({
   // The question is saved as soon as it is asked.
   useEffect(() => {
     if (isHistoryLoaded && isLoading) saveHistory(chatMessages);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- save on a new message, not on each streamed piece
   }, [chatMessages.length, isLoading, isHistoryLoaded, saveHistory]);
 
   // A reply cut off by leaving or reloading keeps what has arrived.
@@ -387,8 +388,9 @@ export const AIChatModal = ({
 
     const systemPromptTokens = tokenCount(chatSystemPrompt());
     const idealNovelContextTokens = initialNovelContext.estimatedTokens || 0; // Size of full pre-truncated novel context
-    const fullChatHistoryTokens = tokenCount(chatMessages.map(msg => msg.content).join('\n'));
     const userInputTokensVal = tokenCount(userInput);
+    // Only what will be sent: the oldest messages are left out when the chat gets long.
+    const fullChatHistoryTokens = tokenCount(trimHistory(chatMessages, { max: calculatedMaxPromptTokens - systemPromptTokens - userInputTokensVal, novelTokens: idealNovelContextTokens }, tokenCount).map(msg => msg.content).join('\n'));
 
     setTokenBreakdown({
       system: systemPromptTokens,
@@ -410,7 +412,6 @@ export const AIChatModal = ({
     abortControllerRef.current = new AbortController();
     
     const currentInputContent = userInput.trim();
-    const currentChatHistory = [...chatMessages];
 
     const endpointConfig = currentProfile;
 
@@ -423,6 +424,11 @@ export const AIChatModal = ({
     const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
     const currentUserInputTokens = tokenCount(currentInputContent);
+    const currentChatHistory = trimHistory(
+      [...chatMessages, { role: 'user', content: currentInputContent }],
+      { max: maxContextTokensForPrompt - baseSystemPromptTokens, novelTokens: initialNovelContext.estimatedTokens || 0 },
+      tokenCount,
+    ).slice(0, -1);
     const fullChatHistoryTokens = tokenCount(currentChatHistory.map(msg => msg.content).join('\n'));
 
     let availableTokensForNovelContext = maxContextTokensForPrompt - (baseSystemPromptTokens + fullChatHistoryTokens + currentUserInputTokens);
@@ -606,7 +612,8 @@ export const AIChatModal = ({
 
     const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
-    const fullChatHistoryTokens = tokenCount(updatedChatHistory.map(msg => msg.content).join('\n'));
+    const sentHistory = trimHistory(updatedChatHistory, { max: maxContextTokensForPrompt - baseSystemPromptTokens, novelTokens: initialNovelContext.estimatedTokens || 0 }, tokenCount);
+    const fullChatHistoryTokens = tokenCount(sentHistory.map(msg => msg.content).join('\n'));
 
     let availableTokensForNovelContext = maxContextTokensForPrompt - (baseSystemPromptTokens + fullChatHistoryTokens);
     if (availableTokensForNovelContext < 0) availableTokensForNovelContext = 0;
@@ -666,7 +673,7 @@ export const AIChatModal = ({
     try {
       const messagesPayload = [];
       messagesPayload.push({ role: 'system', content: effectiveSystemPrompt });
-      messagesPayload.push(...toPayload(updatedChatHistory));
+      messagesPayload.push(...toPayload(sentHistory));
 
       const payload = {
         model: endpointConfig.modelName,

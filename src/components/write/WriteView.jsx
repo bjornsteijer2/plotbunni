@@ -14,7 +14,7 @@ import { flushSync } from 'react-dom';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History, Search, PenLine, ListCollapse, SearchCheck } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, BookText, Focus, History, Search, PenLine, ListCollapse, SearchCheck } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -147,7 +147,6 @@ const AutoExpandingTextarea = React.forwardRef(({
     initialValue,
     placeholder,
     sceneName,
-    sceneSynopsis, // Retained for potential use, though current scene content is primary
     // Add base data props needed for context generation
     actOrder, 
     acts, 
@@ -168,7 +167,7 @@ const AutoExpandingTextarea = React.forwardRef(({
     const snapshotBeforeAccept = useSnapshotBeforeAccept();
     const [isHistoryOpen, setIsHistoryOpen] = useState(false);
     const rewrite = useRewrite();
-    const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
+    const { taskSettings, TASK_KEYS, systemPrompt, resolveEndpointForTask, showAiFeatures } = useSettings();
     const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
     const [aiSceneContext, setAiSceneContext] = useState({
         contextString: "",
@@ -244,7 +243,7 @@ const AutoExpandingTextarea = React.forwardRef(({
             setAiSceneContext({ contextString: "", estimatedTokens: 0, level: 0, error: t('write_view_ai_context_error_base_data') });
             return;
         }
-        const activeAIProfile = getActiveProfile();
+        const activeAIProfile = resolveEndpointForTask(TASK_KEYS.SCENE_TEXT);
         if (!activeAIProfile) {
             setAiSceneContext({ contextString: "", estimatedTokens: 0, level: 0, error: t('write_view_ai_context_error_no_profile') });
             return;
@@ -422,7 +421,6 @@ const AutoExpandingTextarea = React.forwardRef(({
                     currentText={text} 
                     initialQuery={taskSettings[TASK_KEYS.SCENE_TEXT]?.prompt || ''}
                     novelData={aiSceneContext.contextString}
-                    novelDataTokens={aiSceneContext.estimatedTokens}
                     novelDataLevel={aiSceneContext.level}
                     onAccept={rewrite.selection ? handleAcceptRewrite : handleAcceptAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: sceneName || t('ai_novel_writer_unnamed_scene')})}
@@ -433,6 +431,7 @@ const AutoExpandingTextarea = React.forwardRef(({
         </div>
     );
 });
+AutoExpandingTextarea.displayName = 'AutoExpandingTextarea';
   
 
 const WriteView = ({ targetChapterId, targetSceneId }) => {
@@ -440,12 +439,11 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
     const {
       acts, chapters, scenes, actOrder, concepts,
       updateAct, updateChapter, updateScene, // Added updateScene
-      addChapterToAct, addSceneToChapter, 
       sceneWordCounts, summaries,
       // Destructure all novel detail fields needed for AI context
       synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
     } = useData();
-    const { showAiFeatures, taskSettings, TASK_KEYS, systemPrompt, getActiveProfile } = useSettings(); // Get showAiFeatures and AI settings
+    const { showAiFeatures, taskSettings, TASK_KEYS, systemPrompt, resolveEndpointForTask } = useSettings(); // Get showAiFeatures and AI settings
     const [isAINovelWriterModalOpen, setIsAINovelWriterModalOpen] = useState(false);
     const [isOutlinePopoverOpen, setIsOutlinePopoverOpen] = useState(false); 
     const [viewMode, setViewMode] = useState('full'); // 'full' or 'focused', default 'focused'
@@ -652,7 +650,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             return;
         }
 
-        const activeAIProfile = getActiveProfile();
+        const activeAIProfile = resolveEndpointForTask(TASK_KEYS.SCENE_TEXT);
         if (!activeAIProfile) {
             setFocusedAiSceneContext({ contextString: "", estimatedTokens: 0, level: 0, error: t('write_view_ai_context_error_no_profile') });
             return;
@@ -943,7 +941,6 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                                                 concepts={concepts}
                                                                 novelDetailsForContext={novelDetails} // Pass the whole novelDetails object
                                                                 sceneName={scene.name}
-                                                                sceneSynopsis={scene.synopsis}
                                                             />
                                                             {sceneIndex < chapter.sceneOrder.length - 1 && (
                                                                 <div className="flex justify-center">
@@ -1007,7 +1004,6 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                                     concepts={concepts}
                                     novelDetailsForContext={novelDetails}
                                     sceneName={scenes[focusedSceneId]?.name}
-                                    sceneSynopsis={scenes[focusedSceneId]?.synopsis}
                                 />
                             </div>
                         )}
@@ -1034,7 +1030,6 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     currentText={scenes[focusedSceneId]?.content || ''}
                     initialQuery={taskSettings[TASK_KEYS.SCENE_TEXT]?.prompt || ''}
                     novelData={focusedAiSceneContext.contextString}
-                    novelDataTokens={focusedAiSceneContext.estimatedTokens}
                     novelDataLevel={focusedAiSceneContext.level}
                     onAccept={focusedRewrite.selection ? handleAcceptFocusedRewrite : handleAcceptFocusedAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: scenes[focusedSceneId]?.name || t('ai_novel_writer_unnamed_scene')})}

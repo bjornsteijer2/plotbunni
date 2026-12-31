@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
-import { PlusCircle, Edit2, PenTool, NotebookPen, Trash2, MessageSquare, ChevronDown, ChevronsUpDown } from 'lucide-react'; // Added ChevronsUpDown
+import { PlusCircle, PenTool, NotebookPen, Trash2, MessageSquare, ChevronDown, ChevronsUpDown } from 'lucide-react'; // Added ChevronsUpDown
 import SceneFormModal from './SceneFormModal';
 import ActFormModal from './ActFormModal';
 import ChapterFormModal from './ChapterFormModal';

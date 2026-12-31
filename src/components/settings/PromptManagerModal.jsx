@@ -15,7 +15,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { Trash2, ArrowDownToLine, BookMarked, Pencil, Check, X, Search, Save, List, PlusCircle } from 'lucide-react';
 import { useSettings } from '@/context/SettingsContext';

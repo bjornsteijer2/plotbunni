@@ -1,6 +1,7 @@
-import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
+import React, { createContext, useState, useContext, useEffect, useCallback, useRef } from 'react';
 import { createConcept, createAct, createChapter, createScene, createConceptTemplate, getDefaultConceptTemplates } from '@/data/models';
-import { getNovelData, saveNovelData } from '@/lib/indexedDb';
+import { getNovelData, saveNovelData, getExtra, setExtra } from '@/lib/indexedDb';
+import { addVersion } from '@/lib/versions';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import { moveOnto } from '@/lib/reorder';
@@ -361,6 +362,23 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     }));
   };
 
+  // Read at call time, so a long-running caller still sees the latest text.
+  const scenesRef = useRef(scenes);
+  scenesRef.current = scenes;
+  const versionsQueue = useRef(Promise.resolve());
+
+  // Keeps the current text of the scenes. Rejects if it cannot be stored: do not overwrite then.
+  const snapshotScenes = useCallback((sceneIds, reason) => {
+    const result = versionsQueue.current.then(async () => {
+      const before = (await getExtra(novelId, 'versions')) || [];
+      const at = new Date().toISOString();
+      const after = sceneIds.reduce((list, sceneId) => addVersion(list, { sceneId, text: scenesRef.current[sceneId]?.content, reason, at }), before);
+      if (after !== before) await setExtra(novelId, 'versions', after);
+    });
+    versionsQueue.current = result.catch(() => {});
+    return result;
+  }, [novelId]);
+
   // --- Data Persistence ---
 
   const initializeDefaultNovelDataStructure = useCallback(() => {
@@ -564,6 +582,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     updateChapterOrderInAct,
     addSceneToChapter,
     updateScene,
+    snapshotScenes,
     deleteScene,
     dropAct,
     dropChapter,

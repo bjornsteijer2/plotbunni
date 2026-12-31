@@ -36,7 +36,7 @@ export const AINovelWriterModal = ({
   novelData, // { actOrder, acts, chapters, scenes, concepts, novelSynopsis (from useData) }
 }) => {
   const { t } = useTranslation();
-  const { updateScene, novelSynopsis } = useData(); // Added novelSynopsis from useData
+  const { updateScene, snapshotScenes, novelSynopsis } = useData(); // Added novelSynopsis from useData
   const {
     systemPrompt,
     endpointProfiles,
@@ -249,6 +249,8 @@ export const AINovelWriterModal = ({
           }
           text = decision.text;
         }
+        await snapshotScenes([scene.id], 'ai-writer');
+        if (controller.signal.aborted) break;
         updateScene({ id: scene.id, content: text });
         written.set(scene.id, text);
         setDoneCount(written.size);

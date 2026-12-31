@@ -386,9 +386,9 @@ export const AISuggestionModal = ({
     handleGetSuggestion({ isContinuationOfCurrentSuggestion: true });
   };
 
-  const acceptSuggestion = () => {
-    onAccept(aiResponse);
-    onClose();
+  // onAccept returns false to keep the suggestion open.
+  const acceptSuggestion = async () => {
+    if ((await onAccept(aiResponse)) !== false) onClose();
   };
 
   const handleAccept = () => {

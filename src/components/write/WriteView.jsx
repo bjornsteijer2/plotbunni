@@ -4,10 +4,12 @@ import { useData } from '../../context/DataContext';
 import { useSettings } from '../../context/SettingsContext';
 import { AISuggestionModal } from '../ai/AISuggestionModal';
 import { AINovelWriterModal } from '../ai/AINovelWriterModal';
+import { VersionHistoryModal } from './VersionHistoryModal';
+import { useToast } from '@/hooks/use-toast';
 import NovelOutlinePopover from './NovelOutlinePopover'; // Import the new component
 import FocusedEditor from './FocusedEditor'; // Import FocusedEditor
 import { useDebouncedSave } from '@/hooks/useDebouncedSave';
-import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus } from 'lucide-react'; // Added BookText, Focus
+import { WandSparkles, Sparkles, Type as TypeIcon, PlusCircle, BookText, Focus, History } from 'lucide-react'; // Added BookText, Focus
 import Markdown from 'react-markdown';
 import { Button } from '../ui/button';
 import { ToggleGroup, ToggleGroupItem } from '../ui/toggle-group'; // For view mode toggle
@@ -86,6 +88,23 @@ const EditableTitle = ({ initialValue, onSave, placeholder, className, inputClas
     );
 };
 
+// Keeps the current text before a suggestion replaces it. False means: leave the scene alone.
+const useSnapshotBeforeAccept = () => {
+    const { t } = useTranslation();
+    const { snapshotScenes } = useData();
+    const { toast } = useToast();
+    return async (sceneId) => {
+        try {
+            await snapshotScenes([sceneId], 'ai-accept');
+            return true;
+        } catch (err) {
+            console.error('Snapshot before accept failed:', err);
+            toast({ title: t('version_snapshot_failed_title'), description: t('version_snapshot_failed_desc'), variant: 'destructive' });
+            return false;
+        }
+    };
+};
+
 // Helper component for auto-expanding textarea, now forwarding refs
 const AutoExpandingTextarea = React.forwardRef(({
     sceneId,
@@ -110,6 +129,8 @@ const AutoExpandingTextarea = React.forwardRef(({
     const [text, setText] = useState(initialValue || '');
     const [isEditingScene, setIsEditingScene] = useState(false); // New state for editing
     const { updateScene } = useData();
+    const snapshotBeforeAccept = useSnapshotBeforeAccept();
+    const [isHistoryOpen, setIsHistoryOpen] = useState(false);
     const { taskSettings, TASK_KEYS, systemPrompt, getActiveProfile, showAiFeatures } = useSettings();
     const [isAISuggestionModalOpen, setIsAISuggestionModalOpen] = useState(false);
     const [aiSceneContext, setAiSceneContext] = useState({
@@ -228,12 +249,14 @@ const AutoExpandingTextarea = React.forwardRef(({
         setIsAISuggestionModalOpen(true);
     };
     
-    const handleAcceptAISuggestion = (suggestion) => {
+    const handleAcceptAISuggestion = async (suggestion) => {
         autosave.flush();
+        if (!(await snapshotBeforeAccept(sceneId))) return false;
         setText(suggestion);
         savedRef.current = suggestion;
         updateScene({ id: sceneId, content: suggestion });
         setIsAISuggestionModalOpen(false);
+        return true;
     };
 
     // The forwardedRef is applied to the outermost div of this component
@@ -241,6 +264,20 @@ const AutoExpandingTextarea = React.forwardRef(({
 
     return (
         <div className="relative group" ref={forwardedRef}> {/* Apply forwardedRef to the outermost div */}
+            <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                className="absolute top-2 right-10 z-[1] h-7 w-7 text-slate-500 opacity-60 hover:opacity-100 focus-visible:opacity-100"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => { autosave.flush(); setIsHistoryOpen(true); }}
+                aria-label={t('version_history_tooltip')}
+            >
+                <History className="h-4 w-4" />
+            </Button>
+            {isHistoryOpen && (
+                <VersionHistoryModal sceneId={sceneId} sceneName={sceneName || t('ai_novel_writer_unnamed_scene')} onClose={() => setIsHistoryOpen(false)} />
+            )}
             {isEditingScene ? (
                 <>
                     <Textarea
@@ -394,6 +431,9 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         focusedSavedRef.current = content;
         updateScene({ id, content });
     });
+
+    const snapshotBeforeAccept = useSnapshotBeforeAccept();
+    const [historySceneId, setHistorySceneId] = useState(null);
 
     const prevViewModeRef = useRef(viewMode); // To track previous viewMode
     const scrolledToRef = useRef(null);
@@ -582,12 +622,14 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
         setIsFocusedAISuggestionModalOpen(true);
     };
 
-    const handleAcceptFocusedAISuggestion = (suggestion) => {
+    const handleAcceptFocusedAISuggestion = async (suggestion) => {
         if (focusedSceneId && scenes[focusedSceneId]) {
             focusedAutosave.flush();
+            if (!(await snapshotBeforeAccept(focusedSceneId))) return false;
             updateScene({ id: focusedSceneId, content: suggestion });
         }
         setIsFocusedAISuggestionModalOpen(false);
+        return true;
     };
 
 
@@ -668,6 +710,17 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             
             {/* AI Buttons - Floating Top-Right */}
             <div className="absolute top-4 right-4 z-10 flex items-center space-x-2">
+                {viewMode === 'focused' && focusedSceneId && (
+                    <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => { focusedAutosave.flush(); setHistorySceneId(focusedSceneId); }}
+                        className="rounded-full shadow-lg hover:bg-primary/10 bg-background"
+                        title={t('version_history_tooltip')}
+                    >
+                        <History className="h-5 w-5 text-primary" />
+                    </Button>
+                )}
                 {showAiFeatures && viewMode === 'focused' && focusedSceneId && (
                      <Button
                         variant="outline"
@@ -852,6 +905,13 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
                     onAccept={handleAcceptFocusedAISuggestion}
                     fieldLabel={t('write_view_ai_suggestion_field_label_scene', { sceneName: scenes[focusedSceneId]?.name || t('ai_novel_writer_unnamed_scene')})}
                     taskKeyForProfile={TASK_KEYS.SCENE_TEXT}
+                />
+            )}
+            {historySceneId && scenes[historySceneId] && (
+                <VersionHistoryModal
+                    sceneId={historySceneId}
+                    sceneName={scenes[historySceneId].name || t('ai_novel_writer_unnamed_scene')}
+                    onClose={() => setHistorySceneId(null)}
                 />
             )}
             {isChapterModalOpen && currentActIdForModal && (

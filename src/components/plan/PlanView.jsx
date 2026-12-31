@@ -379,77 +379,14 @@ const PlanView = ({ onSwitchToWriteTab, novelId }) => {
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
   const [isAIChatModalOpen, setIsAIChatModalOpen] = useState(false);
 
-  const getChatStorageKey = (type, id) => `plotbunni_chat_${type}_${id}`;
-  const getOldChatStorageKey = (type, id) => `plothare_chat_${type}_${id}`;
-
-  const [chatMessages, setChatMessages] = useState(() => {
-    if (!novelId) return [];
-    let savedMessages = localStorage.getItem(getChatStorageKey('messages', novelId));
-    if (!savedMessages) {
-      const oldMessages = localStorage.getItem(getOldChatStorageKey('messages', novelId));
-      if (oldMessages) {
-        savedMessages = oldMessages;
-        localStorage.setItem(getChatStorageKey('messages', novelId), oldMessages);
-        localStorage.removeItem(getOldChatStorageKey('messages', novelId));
-      }
-    }
-    return savedMessages ? JSON.parse(savedMessages) : [];
-  });
-
-  const [userInputInChatModal, setUserInputInChatModal] = useState(() => {
-    if (!novelId) return '';
-    let savedInput = localStorage.getItem(getChatStorageKey('input', novelId));
-    if (!savedInput) {
-      const oldInput = localStorage.getItem(getOldChatStorageKey('input', novelId));
-      if (oldInput) {
-        savedInput = oldInput;
-        localStorage.setItem(getChatStorageKey('input', novelId), oldInput);
-        localStorage.removeItem(getOldChatStorageKey('input', novelId));
-      }
-    }
-    return savedInput || '';
-  });
+  // The chat modal loads and saves the messages. Only the unsent input is kept here.
+  const [chatMessages, setChatMessages] = useState([]);
+  const inputKey = `plotbunni_chat_input_${novelId}`;
+  const [userInputInChatModal, setUserInputInChatModal] = useState(() => (novelId && localStorage.getItem(inputKey)) || '');
 
   useEffect(() => {
-    if (novelId) {
-      localStorage.setItem(getChatStorageKey('messages', novelId), JSON.stringify(chatMessages));
-    }
-  }, [chatMessages, novelId]);
-
-  useEffect(() => {
-    if (novelId) {
-      localStorage.setItem(getChatStorageKey('input', novelId), userInputInChatModal);
-    }
-  }, [userInputInChatModal, novelId]);
-  
-  useEffect(() => {
-    if (novelId) {
-      let savedMessages = localStorage.getItem(getChatStorageKey('messages', novelId));
-      if (!savedMessages) {
-        const oldMessages = localStorage.getItem(getOldChatStorageKey('messages', novelId));
-        if (oldMessages) {
-          savedMessages = oldMessages;
-          localStorage.setItem(getChatStorageKey('messages', novelId), oldMessages);
-          localStorage.removeItem(getOldChatStorageKey('messages', novelId));
-        }
-      }
-      setChatMessages(savedMessages ? JSON.parse(savedMessages) : []);
-
-      let savedInput = localStorage.getItem(getChatStorageKey('input', novelId));
-      if (!savedInput) {
-        const oldInput = localStorage.getItem(getOldChatStorageKey('input', novelId));
-        if (oldInput) {
-          savedInput = oldInput;
-          localStorage.setItem(getChatStorageKey('input', novelId), oldInput);
-          localStorage.removeItem(getOldChatStorageKey('input', novelId));
-        }
-      }
-      setUserInputInChatModal(savedInput || '');
-    } else {
-      setChatMessages([]);
-      setUserInputInChatModal('');
-    }
-  }, [novelId]);
+    if (novelId) localStorage.setItem(inputKey, userInputInChatModal);
+  }, [userInputInChatModal, novelId, inputKey]);
 
   const conceptsMap = concepts.reduce((acc, concept) => {
     acc[concept.id] = concept;
@@ -589,7 +526,6 @@ const PlanView = ({ onSwitchToWriteTab, novelId }) => {
         onResetChat={() => {
           setChatMessages([]);
           setUserInputInChatModal('');
-          // localStorage will be cleared by the useEffect hooks for chatMessages and userInputInChatModal
         }}
       />
       )} 

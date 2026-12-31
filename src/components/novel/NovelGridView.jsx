@@ -203,6 +203,9 @@ const NovelGridView = () => {
     if (!novelToDelete) return;
     try {
       await idb.deleteNovel(novelToDelete);
+      // Chat input, and history written by older versions.
+      ['plotbunni_chat_messages_', 'plothare_chat_messages_', 'plotbunni_chat_input_']
+        .forEach((prefix) => localStorage.removeItem(prefix + novelToDelete));
       setNovelToDelete(null);
       setIsDeleteAlertOpen(false);
       fetchNovels();

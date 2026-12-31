@@ -10,6 +10,8 @@
   "my_novels_header": "Plot Bunni - My Novels",
   "upload_novel_tooltip": "Upload Novel JSON",
   "settings_tooltip": "Open Settings",
+  "chat_save_failed_title": "Chat not saved",
+  "chat_load_failed_title": "Chat history could not be read",
   "word_count": "{{count}} words",
   "word_count_one": "{{count}} word",
   "write_view_chapter_word_count": "Chapter words: {{count}}",

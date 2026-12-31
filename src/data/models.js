@@ -247,6 +247,7 @@ export function createNovelData(initialData = {}) {
     targetAudience: initialData.targetAudience || '',
     themes: initialData.themes || '',
     tone: initialData.tone || '',
+    writingStyle: initialData.writingStyle || '',
     concepts: initialData.concepts || [],
     acts: initialData.acts || {},
     chapters: initialData.chapters || {},

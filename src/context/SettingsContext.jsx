@@ -59,13 +59,28 @@ const DEFAULT_AI_HORDE_SETTINGS = {
 };
 
 const DEFAULT_TASK_PROMPTS = {
-  [TASK_KEYS.NOVEL_DESC]: "Write the synopsis for my novel. Don't include title or any other text or labels!",
-  [TASK_KEYS.SYNOPSIS]: "write the synopsis for the next chapter scene. Do not write the chapter or scene title.",
-  [TASK_KEYS.SCENE_TEXT]: "Based on the provided scene synopsis and context, write the full text for this scene. Do not write the chapter or scene title.",
+  [TASK_KEYS.NOVEL_DESC]: "Write a synopsis for this novel in 1 to 2 paragraphs: the protagonist, their goal, the central conflict and the stakes. Use the details provided and keep to the stated genre and tone. Output only the synopsis, with no title or label.",
+  [TASK_KEYS.SYNOPSIS]: "Write a synopsis for the current scene in 2 to 4 sentences: who is involved, what happens, and what changes by the end. Keep it consistent with the outline and concepts. If the scene has no synopsis yet, propose the event that logically comes next. Output only the synopsis.",
+  [TASK_KEYS.SCENE_TEXT]: "Write the full prose for the current scene, following its synopsis. Cover only the events in that synopsis; do not move on to later events. Continue naturally from the preceding scenes without repeating or recapping them. Match the established point of view, tense, tone and character voices. Show events through action and dialogue rather than summary. Output only the story text, with no title or commentary.",
   [TASK_KEYS.CHAT]: "Engage in a helpful conversation about the novel, offering ideas, answering questions, or discussing plot points.",
-  [TASK_KEYS.CONCEPT_DESC]: "Based on the provided concept name and details, write a compelling description for this concept. Focus on its key attributes and role. Do not write the concept name or any other labels.", // New default prompt
+  [TASK_KEYS.CONCEPT_DESC]: "Write a concise description of this concept in under 150 words. State concrete facts a writer needs for consistency: appearance or nature, personality or function, relationships and role in the story. Do not contradict existing concepts. Output only the description.",
   [TASK_KEYS.PLANNER_OUTLINE]:
-    `Generate a comprehensive plot outline for a new novel based on the synopsis above. NO markdown, plaintext only!
+    `Create a plot outline based on the novel synopsis provided. Use plain text, no markdown. Indent with 4 spaces per level: act (none), chapter (4), scene (8), scene synopsis (12). Number acts and chapters consecutively. Output only the outline, with no introduction or closing remarks.
+
+Act 1: The Beginning
+    Chapter 1: A New Dawn
+        Scene 1: Sunrise
+            The sun rises over the sleepy town.`,
+};
+
+// Earlier defaults. A saved prompt still equal to one was never edited, so it follows the new default.
+const PREVIOUS_DEFAULT_PROMPTS = {
+  [TASK_KEYS.NOVEL_DESC]: ["Write the synopsis for my novel. Don't include title or any other text or labels!"],
+  [TASK_KEYS.SYNOPSIS]: ["write the synopsis for the next chapter scene. Do not write the chapter or scene title.", "write the synopsis for the next chapter scene."],
+  [TASK_KEYS.SCENE_TEXT]: ["Based on the provided scene synopsis and context, write the full text for this scene. Do not write the chapter or scene title.", "Based on the provided scene synopsis and context, write the full text for this scene."],
+  [TASK_KEYS.CONCEPT_DESC]: ["Based on the provided concept name and details, write a compelling description for this concept. Focus on its key attributes and role. Do not write the concept name or any other labels."],
+  [TASK_KEYS.PLANNER_OUTLINE]:
+    [`Generate a comprehensive plot outline for a new novel based on the synopsis above. NO markdown, plaintext only!
 Use indentation (tabs or spaces) to define acts, chapters, and scenes. Example: Act (no indent), Chapter (1 indent), Scene (2 indents), Synopsis (3 indents). Example format:
 Act 1: The Beginning
     Chapter 1: A New Dawn
@@ -94,7 +109,7 @@ Act 1: The Beginning
 Act 2: The Middle
     Chapter 6: Challenges
         Scene 1: The First Obstacle
-            A difficult challenge is presented.`,
+            A difficult challenge is presented.`],
 };
 
 const createDefaultTaskSettings = (defaultProfileId = null) => ({
@@ -231,6 +246,10 @@ const loadSettings = () => {
           }
           if (typeof taskSettings[taskKey].prompt !== 'string') {
             taskSettings[taskKey].prompt = DEFAULT_TASK_PROMPTS[taskKey] || "";
+          }
+          const savedPrompt = taskSettings[taskKey].prompt.replace(/\r\n/g, '\n');
+          if (PREVIOUS_DEFAULT_PROMPTS[taskKey]?.some(old => old.replace(/\r\n/g, '\n') === savedPrompt)) {
+            taskSettings[taskKey].prompt = DEFAULT_TASK_PROMPTS[taskKey];
           }
           // Migrate: add useAiHorde if missing
           if (typeof taskSettings[taskKey].useAiHorde !== 'boolean') {

@@ -60,7 +60,11 @@ export const AIChatModal = ({
 }) => {
   const { t } = useTranslation();
   const { systemPrompt, endpointProfiles, activeProfileId: globalActiveProfileId, taskSettings, TASK_KEYS, getActiveProfile, resolveEndpointForTask } = useSettings();
-  const { actOrder, acts, chapters, scenes, concepts, novelSynopsis } = useData();
+  const { actOrder, acts, chapters, scenes, concepts, synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone } = useData();
+  const novelDetails = useMemo(
+    () => ({ synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone }),
+    [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone]
+  );
 
   const [isLoading, setIsLoading] = useState(false);
   const abortControllerRef = useRef(null);
@@ -70,6 +74,12 @@ export const AIChatModal = ({
   const [actuallySentNovelContextTokens, setActuallySentNovelContextTokens] = useState(0); // For UI breakdown, actual sent novel context
   const [maxContextTokensForPrompt, setMaxContextTokensForPrompt] = useState(4096);
   const [tokenBreakdown, setTokenBreakdown] = useState({ system: 0, novelData: 0, chatHistory: 0, userInput: 0 });
+
+  // Global system prompt plus the chat task prompt from Settings.
+  const chatSystemPrompt = () => [
+    systemPrompt || t('ai_chat_modal_default_system_prompt'),
+    taskSettings[TASK_KEYS.CHAT]?.prompt,
+  ].filter(Boolean).join('\n\n');
   const [isMemoryDetailOpen, setIsMemoryDetailOpen] = useState(false);
   const chatAreaRef = useRef(null);
   const [isConfirmResetModalOpen, setIsConfirmResetModalOpen] = useState(false);
@@ -145,7 +155,7 @@ export const AIChatModal = ({
     }
 
     let contextStrategy;
-    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelSynopsis };
+    let contextBaseData = { actOrder, acts, chapters, scenes, concepts, novelDetails };
     let contextTargetData = {};
 
     const effectiveStartSceneId = selectedStartSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedStartSceneId;
@@ -239,7 +249,7 @@ export const AIChatModal = ({
                     chapters: filteredChapters,
                     scenes: filteredScenes,
                     concepts,
-                    novelSynopsis
+                    novelDetails
                 };
                 // If only one scene is effectively selected, use 'sceneText' strategy for more detail.
                 if (effectiveStartSceneId && effectiveStartSceneId === effectiveEndSceneId && scenesInRangeIds.length === 1) {
@@ -281,7 +291,7 @@ export const AIChatModal = ({
     });
     setInitialNovelContext(contextResult);
     setActuallySentNovelContextTokens(contextResult.estimatedTokens);
-  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelSynopsis, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, t]);
+  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, t]);
 
   const regenerateContextCallback = useCallback(async () => {
     if (!currentProfile || !actOrder || !acts || !chapters || !scenes || !concepts) {
@@ -290,7 +300,7 @@ export const AIChatModal = ({
       return;
     }
     await generateInitialContext();
-  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelSynopsis, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, generateInitialContext, t]);
+  }, [currentProfile, actOrder, acts, chapters, scenes, concepts, novelDetails, systemPrompt, taskSettings, TASK_KEYS.CHAT, selectedStartSceneId, selectedEndSceneId, generateInitialContext, t]);
 
   useEffect(() => {
     if (isOpen && currentProfile) {
@@ -315,7 +325,7 @@ export const AIChatModal = ({
     const calculatedMaxPromptTokens = (contextLength || 4096) - (maxOutputTokens || 1024) - safetyBuffer;
     setMaxContextTokensForPrompt(calculatedMaxPromptTokens > 0 ? calculatedMaxPromptTokens : 200);
 
-    const systemPromptTokens = tokenCount(systemPrompt);
+    const systemPromptTokens = tokenCount(chatSystemPrompt());
     const idealNovelContextTokens = initialNovelContext.estimatedTokens || 0; // Size of full pre-truncated novel context
     const fullChatHistoryTokens = tokenCount(chatMessages.map(msg => msg.content).join('\n'));
     const userInputTokensVal = tokenCount(userInput);
@@ -330,7 +340,7 @@ export const AIChatModal = ({
     // For UI progress bar, show estimate with ideal novel context and full history
     setEstimatedTotalTokensForDisplay(systemPromptTokens + idealNovelContextTokens + fullChatHistoryTokens + userInputTokensVal);
 
-  }, [isOpen, currentProfile, systemPrompt, initialNovelContext, chatMessages, userInput, actuallySentNovelContextTokens]);
+  }, [isOpen, currentProfile, systemPrompt, taskSettings, initialNovelContext, chatMessages, userInput, actuallySentNovelContextTokens]);
 
 
   const handleSendMessage = async () => {
@@ -350,7 +360,7 @@ export const AIChatModal = ({
       return;
     }
 
-    const baseSystemPrompt = systemPrompt || t('ai_chat_modal_default_system_prompt');
+    const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
     const currentUserInputTokens = tokenCount(currentInputContent);
     const fullChatHistoryTokens = tokenCount(currentChatHistory.map(msg => msg.content).join('\n'));
@@ -572,7 +582,7 @@ export const AIChatModal = ({
       return;
     }
 
-    const baseSystemPrompt = systemPrompt || t('ai_chat_modal_default_system_prompt');
+    const baseSystemPrompt = chatSystemPrompt();
     const baseSystemPromptTokens = tokenCount(baseSystemPrompt);
     const fullChatHistoryTokens = tokenCount(updatedChatHistory.map(msg => msg.content).join('\n'));
 

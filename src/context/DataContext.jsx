@@ -32,6 +32,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
   const [targetAudience, setTargetAudience] = useState('');
   const [themes, setThemes] = useState('');
   const [tone, setTone] = useState('');
+  const [writingStyle, setWritingStyle] = useState('');
   
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [currentNovelId, setCurrentNovelId] = useState(null); // Track the novelId for which data is loaded
@@ -49,6 +50,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     if (details.targetAudience !== undefined) setTargetAudience(details.targetAudience);
     if (details.themes !== undefined) setThemes(details.themes);
     if (details.tone !== undefined) setTone(details.tone);
+    if (details.writingStyle !== undefined) setWritingStyle(details.writingStyle);
     // Consider adding last_modified_date update here if these are major changes
   };
 
@@ -400,6 +402,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setTargetAudience(loadedNovelData.targetAudience || '');
           setThemes(loadedNovelData.themes || '');
           setTone(loadedNovelData.tone || '');
+          setWritingStyle(loadedNovelData.writingStyle || '');
           setConcepts(loadedNovelData.concepts !== undefined ? loadedNovelData.concepts : initialDefaultConcepts);
           setActs(loadedNovelData.acts || {});
           setChapters(loadedNovelData.chapters || {});
@@ -446,6 +449,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
           setTargetAudience('');
           setThemes('');
           setTone('');
+          setWritingStyle('');
           setConcepts(initialDefaultConcepts);
           setConceptTemplates(getDefaultConceptTemplates()); // Init templates for new novel
           initializeDefaultNovelDataStructure();
@@ -461,6 +465,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
         setTargetAudience('');
         setThemes('');
         setTone('');
+        setWritingStyle('');
         setConcepts(initialDefaultConcepts); // Fallback
         setConceptTemplates(getDefaultConceptTemplates()); // Fallback templates
         initializeDefaultNovelDataStructure(); // Fallback
@@ -491,6 +496,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       targetAudience,
       themes,
       tone,
+      writingStyle,
       concepts,
       acts,
       chapters,
@@ -502,7 +508,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     saveNovelData(novelId, novelDataToSave)
       .catch(error => console.error(`DataContext: Failed to save data for novel ${novelId}:`, error));
       
-  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId]);
+  }, [authorName, synopsis, coverImage, pointOfView, genre, timePeriod, targetAudience, themes, tone, writingStyle, concepts, acts, chapters, scenes, actOrder, conceptTemplates, isDataLoaded, novelId, currentNovelId]);
 
 
   const value = {
@@ -515,6 +521,7 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     targetAudience,
     themes,
     tone,
+    writingStyle,
     updateNovelDetails,
     concepts,
     addConcept,

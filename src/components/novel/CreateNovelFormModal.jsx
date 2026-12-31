@@ -18,6 +18,7 @@ import { ChevronDown, ChevronUp, Trash2, UploadCloud, WandSparkles } from 'lucid
 import { useToast } from '@/hooks/use-toast';
 import { AISuggestionModal } from '@/components/ai/AISuggestionModal';
 import { useSettings } from '@/context/SettingsContext'; // To get TASK_KEYS and taskSettings
+import { tokenCount } from '@/lib/utils';
 
 const CreateNovelFormModal = ({ isOpen, onClose, onCreateNovel }) => {
   const { t } = useTranslation();
@@ -58,6 +59,12 @@ const CreateNovelFormModal = ({ isOpen, onClose, onCreateNovel }) => {
       setIsDetailsOpen(false);
     }
   }, [isOpen]);
+
+  // What the form already holds, so the AI synopsis is about this novel.
+  const novelContextForAI = [
+    ['Title', novelName], ['Genre', genre], ['Point of View', pointOfView], ['Time Period', timePeriod],
+    ['Target Audience', targetAudience], ['Themes', themes], ['Tone', tone], ['Current Synopsis', synopsis],
+  ].filter(([, value]) => value.trim()).map(([label, value]) => `${label}: ${value.trim()}`).join('\n');
 
   const triggerFileUpload = () => {
     fileInputRef.current?.click();
@@ -355,7 +362,8 @@ const CreateNovelFormModal = ({ isOpen, onClose, onCreateNovel }) => {
           onClose={() => setIsAISuggestionModalOpen(false)}
           currentText={synopsis}
           initialQuery={taskSettings[TASK_KEYS.NOVEL_DESC]?.prompt || defaultNovelDescriptionPrompt}
-          novelData={null} // No existing novel data for context when creating
+          novelData={novelContextForAI}
+          novelDataTokens={tokenCount(novelContextForAI)}
           onAccept={(suggestion) => {
             setSynopsis(suggestion);
             setIsAISuggestionModalOpen(false);

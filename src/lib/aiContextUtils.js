@@ -27,7 +27,7 @@ export const generateContextWithRetry = async ({
   userQueryText,
 }) => {
   const { actOrder, acts, chapters, scenes: originalScenes, concepts, novelDetails, currentGeneratedContents } = baseData;
-  const { targetChapterId, targetSceneId, currentSceneText } = targetData;
+  const { targetChapterId, targetSceneId, currentSceneText, forSynopsis } = targetData;
 
   // Create effective scenes object by merging original scenes with currently generated content
   const scenes = { ...(originalScenes || {}) };
@@ -67,6 +67,8 @@ export const generateContextWithRetry = async ({
     let parts = {};
     if (strategy === 'novelOutline') {
       parts = buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts, targetChapterId, targetSceneId, novelDetails);
+      // The outline alone does not say which scene a synopsis is wanted for.
+      if (forSynopsis) parts.tail = describeSynopsisTarget(acts, chapters, scenes, targetChapterId, targetSceneId);
     } else if (strategy === 'sceneText') {
       parts = buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
     }
@@ -136,6 +138,17 @@ function buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts,
   };
 }
 
+function describeSynopsisTarget(acts, chapters, scenes, chapterId, sceneId) {
+  const chapter = chapters[chapterId];
+  if (!chapter) return "";
+  const act = Object.values(acts).find(a => a.chapterOrder?.includes(chapterId));
+  const where = `chapter "${chapter.name || 'Unnamed Chapter'}"${act ? ` of act "${act.name || 'Unnamed Act'}"` : ''}`;
+  const scene = scenes[sceneId];
+  return scene
+    ? `\n\nCURRENT SCENE: "${scene.name || 'Unnamed Scene'}" in ${where}.`
+    : `\n\nCURRENT SCENE: a new scene at the end of ${where}. It has no synopsis yet.`;
+}
+
 function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText) {
   let context = "CONTEXT FOR SCENE WRITING:\n";
   context += buildNovelMetadataString(novelDetails);
@@ -156,10 +169,17 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
     context += "\n---\n"; // Separator after concepts
   }
   
+  if (novelDetails?.writingStyle?.trim()) {
+    // shortcut: a long passage would push the story out of the context, so only its start is sent.
+    context += `\n\nWRITING STYLE EXAMPLE (match its style only; keep this novel's own point of view, tense and setting; do not reuse its events, names or phrases):\n"""\n${novelDetails.writingStyle.trim().slice(0, 3000)}\n"""\n`;
+  }
+
   const currentChapter = chapters[targetChapterId];
   const currentScene = scenes[targetSceneId];
   if (currentScene && currentScene.synopsis) {
      context += `\n\nCURRENT SCENE TO WRITE (${currentScene.name || 'Unnamed Scene'}):\nSynopsis: ${currentScene.synopsis}\n`;
+  } else if (currentScene) {
+     context += `\n\nCURRENT SCENE TO WRITE (${currentScene.name || 'Unnamed Scene'}):\nSynopsis: (none; this scene follows on from the preceding ones)\n`;
   } else if (!targetSceneId && currentChapter) { // New scene
      context += `\n\nCURRENT SCENE TO WRITE (New scene in chapter: ${currentChapter.name || 'Unnamed Chapter'}):\n`;
   }
@@ -347,7 +367,7 @@ function buildStructuralOutline(
     if (currentChapter) outline += `  Chapter: ${currentChapter.name || 'Unnamed Chapter'}\n`;
     const targetSceneObj = scenes[targetSceneId];
     if (targetSceneObj) {
-        outline += `    Scene: ${targetSceneObj.name || 'Unnamed Scene'} (This is the scene to write - its synopsis is part of the main query)\n`;
+        outline += `    Scene: ${targetSceneObj.name || 'Unnamed Scene'} (This is the scene to write - see CURRENT SCENE TO WRITE)\n`;
     } else {
         outline += `    Scene: (Target scene details not found - this is the scene to write)\n`;
     }

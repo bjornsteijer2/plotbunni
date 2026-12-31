@@ -341,7 +341,7 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
       updateAct, updateChapter, updateScene, // Added updateScene
       addChapterToAct, addSceneToChapter, 
       // Destructure all novel detail fields needed for AI context
-      synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
+      synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle // Note: DataContext exposes 'synopsis', not 'novelSynopsis'
     } = useData();
     const { showAiFeatures, taskSettings, TASK_KEYS, systemPrompt, getActiveProfile } = useSettings(); // Get showAiFeatures and AI settings
     const [isAINovelWriterModalOpen, setIsAINovelWriterModalOpen] = useState(false);
@@ -407,9 +407,10 @@ const WriteView = ({ targetChapterId, targetSceneId }) => {
             timePeriod,
             targetAudience,
             themes,
-            tone
+            tone,
+            writingStyle
         };
-    }, [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone]);
+    }, [synopsis, genre, pointOfView, timePeriod, targetAudience, themes, tone, writingStyle]);
 
     const novelDataForAI = useMemo(() => {
         return { actOrder, acts, chapters, scenes, concepts, novelDetails }; // Pass the combined novelDetails

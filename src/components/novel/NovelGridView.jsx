@@ -289,6 +289,7 @@ const NovelGridView = () => {
         targetAudience: importedData.targetAudience || '',
         themes: importedData.themes || '',
         tone: importedData.tone || '',
+        writingStyle: importedData.writingStyle || '',
         conceptTemplates: importedData.conceptTemplates,
       };
       await idb.saveNovelData(newNovelMeta.id, novelDataToSave);

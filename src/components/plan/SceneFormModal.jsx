@@ -36,7 +36,7 @@ const SceneFormModal = ({ open, onOpenChange, sceneToEdit, chapterId }) => {
     scenes,
     actOrder,
     // Destructure all required novel detail fields from useData()
-    novelSynopsis,
+    synopsis: novelSynopsis,
     genre,
     pointOfView,
     timePeriod,
@@ -194,7 +194,7 @@ const SceneFormModal = ({ open, onOpenChange, sceneToEdit, chapterId }) => {
     const contextResult = await generateContextWithRetry({
       strategy: 'novelOutline',
       baseData: { actOrder, acts, chapters, scenes, concepts, novelDetails }, // Pass novelDetails object
-      targetData: { targetChapterId: effectiveChapterIdForContext, targetSceneId: effectiveSceneIdForContext },
+      targetData: { targetChapterId: effectiveChapterIdForContext, targetSceneId: effectiveSceneIdForContext, forSynopsis: true },
       aiProfile: activeAIProfile,
       systemPromptText: systemPrompt,
       userQueryText: taskSettings[TASK_KEYS.SYNOPSIS]?.prompt || '',

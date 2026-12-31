@@ -392,6 +392,8 @@
   "export_modal_radio_label_text": "Text (.txt)",
   "export_modal_radio_label_pdf": "PDF (.pdf)",
   "export_modal_radio_label_zip": "ZIP (Markdown Chapters)",
+  "export_modal_radio_label_epub": "EPUB (e-readers)",
+  "export_modal_epub_chapter_title": "Chapter {{number}}",
   "export_modal_checkbox_label_include_toc": "Include Table of Contents (Outline)",
   "export_modal_checkbox_label_show_headings": "Show Act and Scene Names/Headings",
   "export_modal_content_untitled_novel": "Untitled Novel",

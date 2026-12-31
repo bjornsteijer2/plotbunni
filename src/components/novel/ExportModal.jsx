@@ -16,6 +16,7 @@ import { useToast } from '@/hooks/use-toast';
 import { useSettings } from '@/context/SettingsContext'; // Added
 import JSZip from 'jszip'; // Added for ZIP export
 import { buildDocxParts } from '@/lib/docx';
+import { removeIndentation } from '@/lib/utils';
 
 
 export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
@@ -418,7 +419,50 @@ export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
     }
   };
 
+  const generateEpubFile = async () => {
+    if (!isDataLoaded || !novelData || !novelData.novelName || !novelData.acts || !novelData.chapters || !novelData.scenes || !novelData.actOrder) {
+      toast({ title: t('export_modal_toast_error_title'), description: t('export_modal_toast_error_data_missing_desc'), variant: "destructive" });
+      return;
+    }
+    const { novelName, authorName, coverImage, acts, chapters, scenes, actOrder } = novelData;
+    let chapterNumber = 0;
+    const book = actOrder.map(id => acts[id]).filter(Boolean).flatMap(act => [
+      // An act gets a page of its own.
+      ...(showActSceneNames ? [{ title: act.name || t('export_modal_content_unnamed_act'), scenes: [] }] : []),
+      ...(act.chapterOrder || []).map(id => chapters[id]).filter(Boolean).map(chapter => {
+        chapterNumber += 1;
+        return {
+          title: showActSceneNames ? (chapter.name || t('export_modal_content_unnamed_chapter')) : t('export_modal_epub_chapter_title', { number: chapterNumber }),
+          scenes: (chapter.sceneOrder || []).map(id => scenes[id]).filter(Boolean).map(scene => [
+            showActSceneNames ? `## ${scene.name || t('export_modal_content_unnamed_scene')}` : '',
+            removeIndentation(scene.content),
+          ].join('\n\n')),
+        };
+      }),
+    ]);
+
+    try {
+      const { buildEpub } = await import('@/lib/epub');
+      const fileName = `${novelName.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'novel'}.epub`;
+      downloadFile({
+        data: await buildEpub({ title: novelName, author: authorName, cover: coverImage, chapters: book }),
+        fileName,
+        fileType: 'application/epub+zip',
+      });
+      toast({ title: t('export_modal_toast_exported_title'), description: t('export_modal_toast_file_downloaded_desc', { fileName }) });
+      onClose();
+    } catch (error) {
+      console.error("Error generating EPUB:", error);
+      toast({ title: t('export_modal_toast_error_title'), description: error.message, variant: "destructive" });
+    }
+  };
+
   const handleExport = async () => {
+    if (exportFormat === 'epub') {
+      await generateEpubFile();
+      return;
+    }
+
     if (exportFormat === 'docx') {
       await generateDocxFile();
       return;
@@ -502,6 +546,10 @@ export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
               <div className="flex items-center space-x-2">
                 <RadioGroupItem value="docx" id="r_docx" />
                 <Label htmlFor="r_docx">{t('export_modal_radio_label_docx')}</Label>
+              </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem value="epub" id="r_epub" />
+                <Label htmlFor="r_epub">{t('export_modal_radio_label_epub')}</Label>
               </div>
               <div className="flex items-center space-x-2">
                 <RadioGroupItem value="zip" id="r_zip" />

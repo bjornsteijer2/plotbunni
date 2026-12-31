@@ -913,7 +913,7 @@ const NovelOverviewTab = () => {
             novelName: localNovelName,
             authorName: localAuthorName,
             synopsis: localSynopsis,
-            // coverImage: localCoverImage, // Cover image not typically part of text exports
+            coverImage: localCoverImage, // used by EPUB only
             concepts,
             acts,
             chapters,

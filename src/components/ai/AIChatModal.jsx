@@ -24,6 +24,7 @@ import { useSettings } from '../../context/SettingsContext';
 import { useData } from '../../context/DataContext';
 import { tokenCount, cn } from '../../lib/utils';
 import { generateContextWithRetry } from '../../lib/aiContextUtils';
+import { getSamplingParams } from '@/lib/samplingParams';
 
 const DEFAULT_SCENE_OPTION_VALUE = "__default__";
 
@@ -434,6 +435,7 @@ export const AIChatModal = ({
         messages: messagesPayload,
         stream: true,
         max_tokens: endpointConfig.maxOutputTokens,
+        ...getSamplingParams(endpointConfig),
       };
 
       const response = await fetch(endpointConfig.endpointUrl, { /* ... fetch options ... */
@@ -641,6 +643,7 @@ export const AIChatModal = ({
         messages: messagesPayload,
         stream: true,
         max_tokens: endpointConfig.maxOutputTokens,
+        ...getSamplingParams(endpointConfig),
       };
 
       const response = await fetch(endpointConfig.endpointUrl, {

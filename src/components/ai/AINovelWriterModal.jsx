@@ -22,6 +22,7 @@ import { useData } from '../../context/DataContext';
 import { useSettings } from '../../context/SettingsContext';
 import { generateContextWithRetry } from '../../lib/aiContextUtils'; // Added
 import { tokenCount } from '../../lib/utils'; // Added
+import { getSamplingParams } from '@/lib/samplingParams';
 
 // Constants
 const ROLLING_WINDOW_SIZE = 200;
@@ -236,16 +237,7 @@ export const AINovelWriterModal = ({
       model: currentAIProfile.modelName,
       maxOutputTokens: currentAIProfile.maxOutputTokens || 1024,
       contextLength: currentAIProfile.contextLength || 4096,
-      // Optional params
-      temperature: currentAIProfile.temperature ?? 0.7,
-      top_p: currentAIProfile.top_p ?? 1.0,
-      presence_penalty: currentAIProfile.presence_penalty ?? 0.0,
-      frequency_penalty: currentAIProfile.frequency_penalty ?? 0.0,
-      logit_bias: currentAIProfile.logit_bias || '',
-      logprobs: currentAIProfile.logprobs || false,
-      top_logprobs: currentAIProfile.top_logprobs,
-      stop: currentAIProfile.stop || '',
-      seed: currentAIProfile.seed,
+      sampling: getSamplingParams(currentAIProfile),
     };
   };
 
@@ -333,50 +325,13 @@ export const AINovelWriterModal = ({
     const payload = {
       model: endpointConfig.model,
       max_tokens: endpointConfig.maxOutputTokens,
+      ...endpointConfig.sampling,
       messages: [
         { role: 'system', content: systemPrompt || t('ai_chat_modal_default_system_prompt') },
         { role: 'user', content: userContent },
       ],
       stream: true,
     };
-
-    // Always send temperature
-    payload.temperature = endpointConfig.temperature;
-
-    // Add optional parameters if they differ from defaults
-    if (endpointConfig.top_p !== 1.0) payload.top_p = endpointConfig.top_p;
-    if (endpointConfig.presence_penalty !== 0.0) payload.presence_penalty = endpointConfig.presence_penalty;
-    if (endpointConfig.frequency_penalty !== 0.0) payload.frequency_penalty = endpointConfig.frequency_penalty;
-    // For novel writer, n should probably be 1, but we respect the setting
-    if (endpointConfig.seed !== null && endpointConfig.seed !== undefined) payload.seed = endpointConfig.seed;
-    if (endpointConfig.logprobs) {
-      payload.logprobs = true;
-      if (endpointConfig.top_logprobs !== null && endpointConfig.top_logprobs !== undefined) {
-        payload.top_logprobs = endpointConfig.top_logprobs;
-      }
-    }
-
-    // Handle 'stop' - can be comma separated string or JSON
-    if (endpointConfig.stop) {
-      try {
-        payload.stop = JSON.parse(endpointConfig.stop);
-      } catch (e) {
-        if (endpointConfig.stop.includes(',')) {
-          payload.stop = endpointConfig.stop.split(',').map(s => s.trim());
-        } else {
-          payload.stop = endpointConfig.stop;
-        }
-      }
-    }
-
-    // Handle 'logit_bias' - must be JSON
-    if (endpointConfig.logit_bias) {
-      try {
-        payload.logit_bias = JSON.parse(endpointConfig.logit_bias);
-      } catch (e) {
-        console.warn("Invalid JSON for logit_bias, ignoring:", e);
-      }
-    }
 
     try {
       const response = await fetch(endpointConfig.url, {

@@ -25,6 +25,7 @@ import { ChevronDown, ChevronRight, TriangleAlert, Database } from 'lucide-react
 import { Progress } from "@/components/ui/progress"; // Added Progress
 import { useSettings } from '../../context/SettingsContext';
 import { tokenCount, removeIndentation } from '../../lib/utils'; // Added tokenCount and removeIndentation
+import { getSamplingParams } from '@/lib/samplingParams';
 
 export const AISuggestionModal = ({
   isOpen,
@@ -210,16 +211,7 @@ export const AISuggestionModal = ({
       model: currentProfile.modelName,
       maxOutputTokens: currentProfile.maxOutputTokens || 1024,
       contextLength: currentProfile.contextLength || 4096,
-      // Optional params
-      temperature: currentProfile.temperature ?? 0.7,
-      top_p: currentProfile.top_p ?? 1.0,
-      presence_penalty: currentProfile.presence_penalty ?? 0.0,
-      frequency_penalty: currentProfile.frequency_penalty ?? 0.0,
-      logit_bias: currentProfile.logit_bias || '',
-      logprobs: currentProfile.logprobs || false,
-      top_logprobs: currentProfile.top_logprobs,
-      stop: currentProfile.stop || '',
-      seed: currentProfile.seed,
+      sampling: getSamplingParams(currentProfile),
     };
   };
 
@@ -330,46 +322,8 @@ export const AISuggestionModal = ({
         ],
         stream: true,
         max_tokens: endpointConfig.maxOutputTokens,
+        ...endpointConfig.sampling,
       };
-
-      // Always send temperature
-      payload.temperature = endpointConfig.temperature;
-
-      // Add optional parameters if they differ from defaults
-      if (endpointConfig.top_p !== 1.0) payload.top_p = endpointConfig.top_p;
-      if (endpointConfig.presence_penalty !== 0.0) payload.presence_penalty = endpointConfig.presence_penalty;
-      if (endpointConfig.frequency_penalty !== 0.0) payload.frequency_penalty = endpointConfig.frequency_penalty;
-      if (endpointConfig.seed !== null && endpointConfig.seed !== undefined) payload.seed = endpointConfig.seed;
-      if (endpointConfig.logprobs) {
-        payload.logprobs = true;
-        if (endpointConfig.top_logprobs !== null && endpointConfig.top_logprobs !== undefined) {
-          payload.top_logprobs = endpointConfig.top_logprobs;
-        }
-      }
-
-      // Handle 'stop' - can be comma separated string or JSON
-      if (endpointConfig.stop) {
-        try {
-          // Try to parse as JSON first (if it's an array like ["\n", "User:"])
-          payload.stop = JSON.parse(endpointConfig.stop);
-        } catch (e) {
-          // Treat as comma separated string if JSON parse fails
-          if (endpointConfig.stop.includes(',')) {
-            payload.stop = endpointConfig.stop.split(',').map(s => s.trim());
-          } else {
-            payload.stop = endpointConfig.stop;
-          }
-        }
-      }
-
-      // Handle 'logit_bias' - must be JSON
-      if (endpointConfig.logit_bias) {
-        try {
-          payload.logit_bias = JSON.parse(endpointConfig.logit_bias);
-        } catch (e) {
-          console.warn("Invalid JSON for logit_bias, ignoring:", e);
-        }
-      }
 
       const response = await fetch(endpointConfig.url, {
         method: 'POST',

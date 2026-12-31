@@ -38,6 +38,7 @@ const NovelOverviewTab = () => {
     chapters,    // Added for export
     scenes,      // Added for export
     actOrder,
+    conceptTemplates,
     isDataLoaded
   } = useData();
   const novelId = currentNovelIdFromAppContext || novelIdFromData;
@@ -321,6 +322,7 @@ const NovelOverviewTab = () => {
       chapters,
       scenes,
       actOrder,
+      conceptTemplates,
     };
     const fileName = `${localNovelName.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'novel'}.json`;
     downloadFile({
@@ -390,10 +392,6 @@ const NovelOverviewTab = () => {
     setIsAISuggestionModalOpen(true);
   };
 
-
-  if (!novelId) {
-    return <div className="p-4 text-muted-foreground">{t('novel_overview_no_novel_selected')}</div>;
-  }
 
   useEffect(() => {
     // Define tour steps dynamically based on screen size
@@ -582,6 +580,10 @@ const NovelOverviewTab = () => {
     setTourSteps(currentSteps);
     setRunTour(true);
   };
+
+  if (!novelId) {
+    return <div className="p-4 text-muted-foreground">{t('novel_overview_no_novel_selected')}</div>;
+  }
 
   return (
     <ScrollArea className="h-[calc(100vh-4rem)]"> {/* Root ScrollArea like in PlanView */}

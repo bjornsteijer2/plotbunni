@@ -21,6 +21,7 @@ import '@mdxeditor/editor/style.css';
 function FocusedEditor({ 
   markdown, 
   onChange, 
+  savedRef, // last text the parent saved from this editor
   sceneName, 
   height = '400px', // Default fixed height
   placeholder = "Tell your story..." 
@@ -34,10 +35,13 @@ function FocusedEditor({
 
   // Update editor content if the markdown prop changes externally
   useEffect(() => {
+    // Skip our own edits coming back from autosave: newer keystrokes may already exist.
+    if (markdown === savedRef.current) return;
+    savedRef.current = markdown;
     if (editorRef.current && markdown !== editorRef.current.getMarkdown()) {
       editorRef.current.setMarkdown(markdown);
     }
-  }, [markdown]);
+  }, [markdown, savedRef]);
 
   return (
     <div className="focused-editor-container w-full flex flex-col" style={{ height }}>

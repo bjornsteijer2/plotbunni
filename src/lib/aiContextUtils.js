@@ -1,4 +1,5 @@
 import { tokenCount } from './utils';
+import { fitContext } from './fitContext';
 
 const SAFETY_BUFFER = 100; // Tokens reserved for safety, model variations, etc.
 
@@ -61,32 +62,16 @@ export const generateContextWithRetry = async ({
     };
   }
 
-  // --- Level 1: Full Context with Truncation ---
+  // --- Level 1: Full context, dropping the oldest outline text when over budget ---
   try {
-    let contextL1 = "";
+    let parts = {};
     if (strategy === 'novelOutline') {
-      contextL1 = buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts, targetChapterId, targetSceneId, novelDetails);
+      parts = buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts, targetChapterId, targetSceneId, novelDetails);
     } else if (strategy === 'sceneText') {
-      contextL1 = buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
+      parts = buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText);
     }
-    let tokensL1 = tokenCount(contextL1);
-
-    if (tokensL1 <= maxTokensForNovelDataContext) {
-      return { contextString: contextL1, estimatedTokens: tokensL1, level: 1 };
-    }
-
-    // If too large, truncate from the beginning
-    console.log(`L1 context too large (${tokensL1} > ${maxTokensForNovelDataContext}). Truncating...`);
-    while (tokensL1 > maxTokensForNovelDataContext && contextL1.length > 0) {
-      const trimAmount = Math.max(100, Math.floor(contextL1.length * 0.1)); // Trim 10% or 100 chars
-      contextL1 = contextL1.substring(trimAmount);
-      tokensL1 = tokenCount(contextL1);
-    }
-
-    if (tokensL1 <= maxTokensForNovelDataContext) {
-      console.log(`L1 context after truncation: ${tokensL1} tokens.`);
-      return { contextString: contextL1, estimatedTokens: tokensL1, level: 1 };
-    }
+    const contextString = fitContext(parts, maxTokensForNovelDataContext, tokenCount);
+    return { contextString, estimatedTokens: tokenCount(contextString), level: 1 };
   } catch (e) {
     console.error("Error in Level 1 context generation:", e);
     return {
@@ -96,13 +81,6 @@ export const generateContextWithRetry = async ({
       error: `Error during context generation: ${e.message}`
     };
   }
-
-  return {
-    contextString: "Context too large, even after truncation.",
-    estimatedTokens: tokenCount("Context too large, even after truncation."),
-    level: -1,
-    error: "Context generation failed to fit within token limits after truncation."
-  };
 };
 
 // --- Helper functions to build context strings for Level 1 strategy ---
@@ -152,8 +130,10 @@ function buildNovelOutlineContext_L1(actOrder, acts, chapters, scenes, concepts,
   }
   // For L1 novel outline, includeSynopses=true, includeSceneText=false.
   // The other flags (focusPreviousChapterOnly, allPreviousChapterSynopses, currentChapterStructureOnly) are not relevant here.
-  outline += buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, false, false, false, false);
-  return outline.trim();
+  return {
+    head: outline,
+    middle: buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, false, false, false, false),
+  };
 }
 
 function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, novelDetails, targetChapterId, targetSceneId, currentSceneText) {
@@ -164,7 +144,9 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
   // For L1 scene text, includeSynopses=true, includeSceneText=true.
   // This triggers the detailed L1 logic in buildStructuralOutline.
   // All preceding scenes will now have full text and synopsis.
-  context += buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, true, false, false, false);
+  const head = context;
+  const middle = buildStructuralOutline(actOrder, acts, chapters, scenes, targetChapterId, targetSceneId, true, true, false, false, false);
+  context = "";
   
   // For L1, trimDescription is false. Concepts are moved after preceding scenes.
   const conceptDetails = buildConceptDetails(concepts, false, scenes, targetChapterId, targetSceneId, acts, chapters);
@@ -181,7 +163,7 @@ function buildSceneTextContext_L1(actOrder, acts, chapters, scenes, concepts, no
   } else if (!targetSceneId && currentChapter) { // New scene
      context += `\n\nCURRENT SCENE TO WRITE (New scene in chapter: ${currentChapter.name || 'Unnamed Chapter'}):\n`;
   }
-  return context.trim();
+  return { head, middle, tail: context };
 }
 
 // --- Generic Helper Functions ---
@@ -231,11 +213,9 @@ function buildConceptDetails(concepts, trimDescription = false, scenes = null, t
                 autoDetectedConceptIds.add(concept.id);
               }
             });
-            // Update the scene.context array itself by merging auto-detected with existing manual ones
-            scene.context = Array.from(new Set([...(scene.context || []), ...autoDetectedConceptIds]));
+            autoDetectedConceptIds.forEach(id => conceptIdsForPromptFromThisScene.add(id));
           }
-          
-          // After potential auto-update, populate concepts for the prompt from the (possibly modified) scene.context
+
           if (scene.context && scene.context.length > 0) {
             scene.context.forEach(id => conceptIdsForPromptFromThisScene.add(id));
           }

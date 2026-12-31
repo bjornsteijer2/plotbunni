@@ -1,6 +1,7 @@
 import React, { createContext, useState, useContext, useEffect, useCallback } from 'react';
 import { createConcept, createAct, createChapter, createScene, createConceptTemplate, getDefaultConceptTemplates } from '@/data/models';
 import { getNovelData, saveNovelData } from '@/lib/indexedDb';
+import { moveOnto } from '@/lib/reorder';
 
 const DataContext = createContext();
 
@@ -223,14 +224,18 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     }
 
     const searchString = `${sceneData.name || ''} ${sceneData.synopsis || ''} ${(sceneData.tags || []).join(' ')}`.toLowerCase();
+    const content = sceneData.content || '';
+    // Prose is matched on whole words only, or short names would match inside other words.
+    const inContent = (term) => term.trim() !== ''
+      && new RegExp(`(?<![\\p{L}\\p{N}])${term.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(content);
     const matchedConceptIds = new Set(sceneData.context || []); // Start with manually selected ones
 
-    if (searchString.trim()) {
+    if (searchString.trim() || content) {
       allConcepts.forEach(concept => {
         const conceptNameLower = concept.name.toLowerCase();
         const aliasesLower = (concept.aliases || []).map(a => a.toLowerCase());
 
-        if (searchString.includes(conceptNameLower)) {
+        if (searchString.includes(conceptNameLower) || [concept.name, ...(concept.aliases || [])].some(inContent)) {
           matchedConceptIds.add(concept.id);
         } else {
           for (const alias of aliasesLower) {
@@ -254,19 +259,37 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
       return;
     }
 
-    // Calculate context *before* updating state
-    const finalContext = calculateAutoContext(updatedSceneData, concepts);
-
-    setScenes(prev => ({
-      ...prev,
-      [sceneId]: { 
-        ...prev[sceneId], // Keep existing fields not being updated
-        ...updatedSceneData, // Apply updates from the form
-        context: finalContext, // Overwrite context with calculated one
-        last_modified_date: new Date().toISOString() 
-      }
-    }));
+    setScenes(prev => {
+      // Merge first: a partial update such as { id, content } must not drop linked concepts.
+      const merged = { ...prev[sceneId], ...updatedSceneData };
+      return {
+        ...prev,
+        [sceneId]: {
+          ...merged,
+          context: calculateAutoContext(merged, concepts),
+          last_modified_date: new Date().toISOString()
+        }
+      };
+    });
   };
+
+  // Drag and drop: move an act, chapter or scene onto a sibling or into another parent.
+  const dropAct = (actId, targetId) => {
+    setActOrder(prev => moveOnto({ root: prev }, actId, 'root', targetId).root || prev);
+  };
+
+  const dropInto = (setParents, orderKey) => (id, toParentId, targetId = null) => {
+    setParents(prev => {
+      const lists = Object.fromEntries(Object.entries(prev).map(([key, parent]) => [key, parent[orderKey] || []]));
+      const next = { ...prev };
+      Object.entries(moveOnto(lists, id, toParentId, targetId)).forEach(([key, order]) => {
+        next[key] = { ...prev[key], [orderKey]: order, last_modified_date: new Date().toISOString() };
+      });
+      return next;
+    });
+  };
+  const dropChapter = dropInto(setActs, 'chapterOrder');
+  const dropScene = dropInto(setChapters, 'sceneOrder');
   
   // Modify addSceneToChapter to use the auto-update logic
   const addSceneToChapter = (chapterId, sceneData) => {
@@ -516,6 +539,9 @@ export const DataProvider = ({ children, novelId }) => { // Accept novelId as a 
     addSceneToChapter,
     updateScene,
     deleteScene,
+    dropAct,
+    dropChapter,
+    dropScene,
     updateSceneOrderInChapter,
     isDataLoaded, // Expose isDataLoaded for UI to show loading states if needed
     currentNovelId, // Expose currentNovelId for debugging or advanced conditional rendering

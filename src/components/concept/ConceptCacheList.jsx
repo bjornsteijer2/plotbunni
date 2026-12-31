@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useDeferredValue, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useData } from '@/context/DataContext';
 import { Button } from "@/components/ui/button";
@@ -7,6 +7,10 @@ import { Input } from "@/components/ui/input"; // For search bar
 import { NotebookText, PlusCircle, Filter, Copy, Trash2 } from 'lucide-react'; // Icons
 import ConceptFormModal from './ConceptFormModal';
 import CreateConceptModal  from './CreateConceptModal';
+import {
+  DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuCheckboxItem, DropdownMenuItem,
+  DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+} from '@/components/ui/dropdown-menu';
 import ConfirmModal from '@/components/ui/ConfirmModal';
 import { createConcept } from '@/data/models'; // For duplicating concepts
 
@@ -51,14 +55,22 @@ const ConceptCacheList = () => {
     setConceptIdToDelete(null); // Reset after deletion attempt
   };
 
-  // TODO: Implement search and filter logic (debounce)
   const [searchTerm, setSearchTerm] = useState('');
+  const [selectedTags, setSelectedTags] = useState([]);
+  const [sortBy, setSortBy] = useState('added');
+  // Keeps typing responsive: the list re-renders after the input does.
+  const query = useDeferredValue(searchTerm).toLowerCase();
+  const allTags = [...new Set(concepts.flatMap(concept => concept.tags || []))].sort((a, b) => a.localeCompare(b));
+  const activeTags = selectedTags.filter(tag => allTags.includes(tag));
+  const matches = (value) => value?.toLowerCase().includes(query);
   const filteredConcepts = concepts.filter(concept =>
-    concept.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    (concept.tags && concept.tags.some(tag => tag.toLowerCase().includes(searchTerm.toLowerCase()))) ||
-    (concept.aliases && concept.aliases.some(alias => alias.toLowerCase().includes(searchTerm.toLowerCase()))) ||
-    (concept.description && concept.description.toLowerCase().includes(searchTerm.toLowerCase()))
+    (activeTags.length === 0 || activeTags.some(tag => concept.tags?.includes(tag))) &&
+    (matches(concept.name) || concept.tags?.some(matches) || concept.aliases?.some(matches) || matches(concept.description))
   );
+  if (sortBy === 'name') filteredConcepts.sort((a, b) => a.name.localeCompare(b.name));
+  if (sortBy === 'modified') {
+    filteredConcepts.sort((a, b) => new Date(b.last_modified_date) - new Date(a.last_modified_date));
+  }
 
   // Group concepts by template type
   const groupedConcepts = filteredConcepts.reduce((acc, concept) => {
@@ -102,9 +114,35 @@ const ConceptCacheList = () => {
           <div className="flex justify-between items-center mb-3 p-2"> 
             <h2 className="text-lg font-semibold text-foreground">{t('concept_cache_title')}</h2>
             <div className="flex items-center gap-2">
-            <Button variant="ghost" size="icon" onClick={() => console.log("Filter clicked (Not Implemented)")} title={t('concept_cache_tooltip_filter_not_implemented')}>
-              <Filter className="h-4 w-4" />
-            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="ghost" size="icon" title={t('concept_cache_tooltip_filter')}>
+                  <Filter className={`h-4 w-4 ${activeTags.length > 0 ? 'text-primary fill-primary' : ''}`} />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="max-h-80 overflow-y-auto">
+                <DropdownMenuLabel>{t('concept_cache_sort_label')}</DropdownMenuLabel>
+                <DropdownMenuRadioGroup value={sortBy} onValueChange={setSortBy}>
+                  <DropdownMenuRadioItem value="added">{t('concept_cache_sort_added')}</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="name">{t('concept_cache_sort_name')}</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="modified">{t('concept_cache_sort_modified')}</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>{t('concept_cache_filter_tags')}</DropdownMenuLabel>
+                {allTags.map(tag => (
+                  <DropdownMenuCheckboxItem
+                    key={tag}
+                    checked={activeTags.includes(tag)}
+                    onCheckedChange={(checked) => setSelectedTags(checked ? [...activeTags, tag] : activeTags.filter(x => x !== tag))}
+                    onSelect={(e) => e.preventDefault()}
+                  >
+                    {tag}
+                  </DropdownMenuCheckboxItem>
+                ))}
+                {allTags.length === 0 && <DropdownMenuItem disabled>{t('concept_cache_filter_no_tags')}</DropdownMenuItem>}
+                {activeTags.length > 0 && <DropdownMenuItem onSelect={() => setSelectedTags([])}>{t('concept_cache_filter_clear')}</DropdownMenuItem>}
+              </DropdownMenuContent>
+            </DropdownMenu>
             {/* This button should open CreateConceptModal, not ConceptFormModal directly for creation */}
             <Button variant="ghost" size="icon" onClick={() => setIsCreateModalOpen(true)} title={t('concept_cache_tooltip_create_new')}>
               <PlusCircle className="h-5 w-5" />

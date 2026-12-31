@@ -88,6 +88,20 @@ async function _idbDel(key) {
   });
 }
 
+// Read and write the metadata list in one transaction, so concurrent saves can't drop each other's changes.
+async function updateMetadataList(update) {
+  const db = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(STORE_NAME, 'readwrite');
+    const store = transaction.objectStore(STORE_NAME);
+    const request = store.get(NOVELS_METADATA_KEY);
+    request.onsuccess = () => store.put(update(request.result || []), NOVELS_METADATA_KEY);
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
+  });
+}
+
 // --- Public API for Novel Management ---
 
 /**
@@ -148,21 +162,12 @@ export async function saveNovelData(novelId, novelData) {
 
   // Update lastModified, synopsis, and coverImage in metadata so the grid
   // view never needs to fetch full novel data just to display a card.
-  const metadataList = await getAllNovelMetadata();
-  const novelMetadataIndex = metadataList.findIndex(meta => meta.id === novelId);
-  if (novelMetadataIndex !== -1) {
-    metadataList[novelMetadataIndex] = {
-      ...metadataList[novelMetadataIndex],
-      lastModified: new Date().toISOString(),
-      synopsis: novelData.synopsis ?? metadataList[novelMetadataIndex].synopsis ?? '',
-      coverImage: novelData.coverImage !== undefined
-        ? novelData.coverImage
-        : (metadataList[novelMetadataIndex].coverImage ?? null),
-    };
-    await _idbSet(NOVELS_METADATA_KEY, metadataList);
-  } else {
-    console.warn(`saveNovelData: Metadata not found for novelId ${novelId} while trying to update metadata.`);
-  }
+  await updateMetadataList(list => list.map(meta => meta.id !== novelId ? meta : {
+    ...meta,
+    lastModified: new Date().toISOString(),
+    synopsis: novelData.synopsis ?? meta.synopsis ?? '',
+    coverImage: novelData.coverImage !== undefined ? novelData.coverImage : (meta.coverImage ?? null),
+  }));
 }
 
 /**
@@ -188,9 +193,7 @@ export async function createNovel(novelName) {
   };
 
   // Add to metadata list
-  const metadataList = await getAllNovelMetadata();
-  metadataList.push(newNovelMetadata);
-  await _idbSet(NOVELS_METADATA_KEY, metadataList);
+  await updateMetadataList(list => [...list, newNovelMetadata]);
 
   // Create initial empty data for the novel using the factory from models.js
   // This ensures all default fields, including new ones like authorName, synopsis, coverImage, are set.
@@ -216,19 +219,11 @@ export async function updateNovelMetadata(novelId, metadataUpdates) {
     console.error("updateNovelMetadata: novelId is required.");
     return;
   }
-  const metadataList = await getAllNovelMetadata();
-  const novelMetadataIndex = metadataList.findIndex(meta => meta.id === novelId);
-
-  if (novelMetadataIndex !== -1) {
-    metadataList[novelMetadataIndex] = {
-      ...metadataList[novelMetadataIndex],
-      ...metadataUpdates,
-      lastModified: new Date().toISOString(), // Always update lastModified
-    };
-    await _idbSet(NOVELS_METADATA_KEY, metadataList);
-  } else {
-    console.warn(`updateNovelMetadata: Metadata not found for novelId ${novelId}.`);
-  }
+  await updateMetadataList(list => list.map(meta => meta.id !== novelId ? meta : {
+    ...meta,
+    ...metadataUpdates,
+    lastModified: new Date().toISOString(), // Always update lastModified
+  }));
 }
 
 /**
@@ -245,7 +240,5 @@ export async function deleteNovel(novelId) {
   await _idbDel(getNovelDataKey(novelId));
 
   // Remove from metadata list
-  let metadataList = await getAllNovelMetadata();
-  metadataList = metadataList.filter(meta => meta.id !== novelId);
-  await _idbSet(NOVELS_METADATA_KEY, metadataList);
+  await updateMetadataList(list => list.filter(meta => meta.id !== novelId));
 }

@@ -283,6 +283,13 @@ const NovelGridView = () => {
         chapters: importedData.chapters || {},
         scenes: importedData.scenes || {},
         actOrder: importedData.actOrder || [],
+        pointOfView: importedData.pointOfView || '',
+        genre: importedData.genre || '',
+        timePeriod: importedData.timePeriod || '',
+        targetAudience: importedData.targetAudience || '',
+        themes: importedData.themes || '',
+        tone: importedData.tone || '',
+        conceptTemplates: importedData.conceptTemplates,
       };
       await idb.saveNovelData(newNovelMeta.id, novelDataToSave);
       toast({

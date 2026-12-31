@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useLayoutEffect } from 'react';
 import { useTranslation } from 'react-i18next';
 import { FullscreenTextareaEditModal } from './FullscreenTextareaEditModal'; // Added
 // import Markdown from 'react-markdown'; // Added Markdown
@@ -26,6 +26,7 @@ import { Progress } from "@/components/ui/progress"; // Added Progress
 import { useSettings } from '../../context/SettingsContext';
 import { tokenCount, removeIndentation } from '../../lib/utils'; // Added tokenCount and removeIndentation
 import { getSamplingParams } from '@/lib/samplingParams';
+import { autoGrow, keepScroll, clickedOffset, placeCaret } from '@/lib/autoGrow';
 
 export const AISuggestionModal = ({
   isOpen,
@@ -55,6 +56,8 @@ export const AISuggestionModal = ({
   const [activeTab, setActiveTab] = useState('suggestion');
   const abortControllerRef = useRef(null);
   const suggestionTextareaRef = useRef(null); // Added ref for suggestion textarea
+  const restoreScrollRef = useRef(null);
+  const clickRef = useRef(null);
   const [isEditingSuggestion, setIsEditingSuggestion] = useState(false); // Added for editable suggestion
 
   // State for FullscreenTextareaEditModal
@@ -167,17 +170,15 @@ export const AISuggestionModal = ({
   }, [isOpen, currentProfile, editableSystemPrompt, query, editableNovelData, currentText, promptMode]);
 
   // Effect for resizing suggestion textarea
-  useEffect(() => {
-    if (isEditingSuggestion && suggestionTextareaRef.current) {
-      const textarea = suggestionTextareaRef.current;
-      textarea.style.height = '0px'; // Reset height to correctly calculate scrollHeight
-      // It's often good to defer the height setting to allow the DOM to update
-      setTimeout(() => {
-        if (textarea) { // Check ref again in case component unmounted
-          textarea.style.height = `${textarea.scrollHeight}px`;
-        }
-      }, 0);
-    }
+  useLayoutEffect(() => {
+    const textarea = suggestionTextareaRef.current;
+    if (!isEditingSuggestion || !textarea) return;
+    autoGrow(textarea, restoreScrollRef.current || undefined);
+    const click = clickRef.current;
+    if (click) placeCaret(textarea, click.offset, click.y);
+    if (!isMobileDevice()) textarea.focus({ preventScroll: true });
+    restoreScrollRef.current = null;
+    clickRef.current = null;
   }, [aiResponse, isEditingSuggestion]); // Rerun when aiResponse changes or editing mode toggles
 
   const isMobileDevice = () => {
@@ -288,6 +289,8 @@ export const AISuggestionModal = ({
     setIsEditingSuggestion(false); // Exit edit mode when loading starts
     if (shouldClearResponseInitially) {
       setAiResponse('');
+    } else if (!isContinuationOfCurrentSuggestion) {
+      setAiResponse(currentText || '');
     }
     // If continuing (from checkbox or "Continue Generating"), aiResponse already holds the base text.
     setActiveTab('suggestion');
@@ -676,26 +679,28 @@ export const AISuggestionModal = ({
 
             <TabsContent value="suggestion" className="flex flex-col flex-grow py-1 pr-1">
               {/* Buttons Area: Moved to the top of the tab content */}
-              {(isLoading || (aiResponse && aiResponse.trim() !== '')) && (
-                <div className="pt-2 pb-2 mb-2">
+              <div className="pt-2 pb-2 mb-2">
                   {isLoading ? (
                     <Button onClick={handleStopGeneration} variant="destructive" className="w-full">
                       {t('ai_chat_modal_tooltip_stop_generating')}
                     </Button>
                   ) : (
-                    // This branch is taken if !isLoading.
-                    // The outer condition ensures (aiResponse && aiResponse.trim() !== '') is true here.
-                    // Add check for lastSuccessfulEditableSystemPrompt to ensure context exists for continuation.
-                    <Button
-                      onClick={handleContinueSuggGeneration}
-                      className="w-full"
-                      disabled={!lastSuccessfulEditableSystemPrompt} // Disable if no prior successful context
-                    >
-                      {t('ai_suggestion_modal_button_continue_generating')}
-                    </Button>
+                    <div className="flex gap-2">
+                      <Button onClick={() => handleGetSuggestion()} variant="outline" className="flex-1">
+                        {t('ai_suggestion_modal_button_retry')}
+                      </Button>
+                      {aiResponse.trim() !== '' && (
+                        <Button
+                          onClick={handleContinueSuggGeneration}
+                          className="flex-1"
+                          disabled={!lastSuccessfulEditableSystemPrompt} // Disable if no prior successful context
+                        >
+                          {t('ai_suggestion_modal_button_continue_generating')}
+                        </Button>
+                      )}
+                    </div>
                   )}
-                </div>
-              )}
+              </div>
 
               {/* Response Area: Takes up available space and scrolls */}
               <div className="flex-grow overflow-y-auto p-2"> {/* Added p-2 for consistency */}
@@ -740,12 +745,12 @@ export const AISuggestionModal = ({
                         }
                       }}
                       readOnly={isMobileDevice()}
-                      autoFocus={!isMobileDevice()} // Only autofocus on desktop
                       className="w-full min-h-[100px] resize-none overflow-hidden text-base leading-relaxed focus-visible:ring-1 border border-input bg-background rounded-md p-3"
                     />
                   ) : ( // This block is for when suggestion is displayed (not in edit mode)
                     <div
-                      onClick={() => {
+                      onClick={(e) => {
+                        restoreScrollRef.current = keepScroll(e.currentTarget);
                         if (!isLoading) {
                           if (isMobileDevice()) {
                             openFullscreenEditor(
@@ -755,6 +760,8 @@ export const AISuggestionModal = ({
                               'fullscreen-ai-suggestion'
                             );
                           } else {
+                            const offset = clickedOffset(e, aiResponse);
+                            clickRef.current = offset === null ? null : { offset, y: e.clientY };
                             setIsEditingSuggestion(true);
                           }
                         }
@@ -765,6 +772,7 @@ export const AISuggestionModal = ({
                       onKeyDown={(e) => {
                         if (!isLoading && (e.key === 'Enter' || e.key === ' ')) {
                           e.preventDefault();
+                          restoreScrollRef.current = keepScroll(e.currentTarget);
                           if (isMobileDevice()) {
                             openFullscreenEditor(
                               aiResponse,

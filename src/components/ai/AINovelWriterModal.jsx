@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Dialog,
@@ -17,6 +17,7 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { WandSparkles, Database, ChevronDown, ChevronRight, TriangleAlert, Settings2 } from 'lucide-react'; // Added icons
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"; // Added
 import { Label } from "@/components/ui/label"; // Added
+import { Checkbox } from '@/components/ui/checkbox';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"; // Added
 import { useData } from '../../context/DataContext';
 import { useSettings } from '../../context/SettingsContext';
@@ -46,17 +47,16 @@ export const AINovelWriterModal = ({
   } = useSettings();
 
   const [isGenerating, setIsGenerating] = useState(false);
-  const [currentSceneIndex, setCurrentSceneIndex] = useState(0);
-  const [scenesQueue, setScenesQueue] = useState([]);
-  const [totalScenesCount, setTotalScenesCount] = useState(0);
-  const [scenesWrittenCount, setScenesWrittenCount] = useState(0);
-
-  const [currentChapterName, setCurrentChapterName] = useState('');
-  const [currentSceneName, setCurrentSceneName] = useState('');
+  const [doneCount, setDoneCount] = useState(0);
+  // Scenes frozen at Start. Saving a scene changes novelData, which must not restart the run.
+  const [runScenes, setRunScenes] = useState([]);
+  const [currentScene, setCurrentScene] = useState(null);
   const [currentStreamingText, setCurrentStreamingText] = useState('');
   const [errorMessages, setErrorMessages] = useState([]);
-  const [generatedContents, setGeneratedContents] = useState(new Map());
-  const [hasAttemptedSaveOnStop, setHasAttemptedSaveOnStop] = useState(false);
+  const [skipWritten, setSkipWritten] = useState(true);
+  const [reviewEach, setReviewEach] = useState(false);
+  const [reviewText, setReviewText] = useState(null); // non-null while a scene waits for review
+  const [isOverwriteConfirmOpen, setIsOverwriteConfirmOpen] = useState(false);
 
   // State for memory UI for the current scene being processed
   const [currentSceneTokenBreakdown, setCurrentSceneTokenBreakdown] = useState({ system: 0, query: 0, novelData: 0, currentText: 0 });
@@ -68,24 +68,13 @@ export const AINovelWriterModal = ({
   const [currentSceneNovelDataContextString, setCurrentSceneNovelDataContextString] = useState(""); // For debugging
   const [isNovelDataCtxOpen, setIsNovelDataCtxOpen] = useState(false); // For new collapsible
 
-  // New state for scene range selection
+  // Scene range selection
   const [selectedStartSceneId, setSelectedStartSceneId] = useState('');
   const [selectedEndSceneId, setSelectedEndSceneId] = useState('');
-  const [sceneOptions, setSceneOptions] = useState([]);
   const [isRangeSelectorOpen, setIsRangeSelectorOpen] = useState(false);
 
-
   const abortControllerRef = useRef(null);
-  const confirmActionExecutedRef = useRef(false);
-
-  const [confirmModalState, setConfirmModalState] = useState({
-    isOpen: false,
-    title: '',
-    description: '',
-    onConfirm: () => { },
-    confirmText: 'Confirm',
-    cancelText: 'Cancel',
-  });
+  const reviewResolveRef = useRef(null);
 
   // Effect to set the current AI profile based on task settings
   useEffect(() => {
@@ -95,471 +84,228 @@ export const AINovelWriterModal = ({
     }
   }, [isOpen, endpointProfiles, globalActiveProfileId, taskSettings, TASK_KEYS, resolveEndpointForTask]);
 
+  const allScenes = useMemo(() => {
+    const { actOrder = [], acts = {}, chapters = {}, scenes = {} } = novelData || {};
+    return actOrder.flatMap((actId, actIndex) => (acts[actId]?.chapterOrder || []).flatMap((chapterId, chapterIndex) => {
+      const chapter = chapters[chapterId];
+      return (chapter?.sceneOrder || []).map((sceneId, sceneIndex) => {
+        const scene = scenes[sceneId];
+        if (!scene) return null;
+        const actName = acts[actId].name || `Act ${actIndex + 1}`;
+        const chapterName = chapter.name || `Chapter ${chapterIndex + 1}`;
+        return {
+          id: scene.id,
+          name: scene.name || t('ai_novel_writer_unnamed_scene'),
+          hasText: !!scene.content?.trim(),
+          chapterId: chapter.id,
+          chapterName,
+          label: `${actName} / ${chapterName} / ${scene.name || `Scene ${sceneIndex + 1}`}`,
+        };
+      }).filter(Boolean);
+    }));
+  }, [novelData, t]);
 
-  useEffect(() => {
-    if (isOpen && novelData) {
-      const { actOrder, acts, chapters, scenes } = novelData;
-      const options = [];
-      let initialProcessingQueue = [];
+  const startIndex = selectedStartSceneId ? allScenes.findIndex(s => s.id === selectedStartSceneId) : 0;
+  const endIndex = selectedEndSceneId ? allScenes.findIndex(s => s.id === selectedEndSceneId) : allScenes.length - 1;
+  const isStartAfterEnd = () => startIndex > endIndex && allScenes.length > 0;
+  const rangeScenes = isStartAfterEnd() ? [] : allScenes.slice(Math.max(startIndex, 0), endIndex + 1);
+  const targetScenes = skipWritten ? rangeScenes.filter(s => !s.hasText) : rangeScenes;
+  const overwriteCount = targetScenes.filter(s => s.hasText).length;
 
-      if (actOrder && acts && chapters && scenes) {
-        actOrder.forEach((actId, actIndex) => {
-          const act = acts[actId];
-          if (act && act.chapterOrder) {
-            act.chapterOrder.forEach((chapterId, chapterIndex) => {
-              const chapter = chapters[chapterId];
-              if (chapter && chapter.sceneOrder) {
-                chapter.sceneOrder.forEach((sceneId, sceneIndex) => {
-                  const scene = scenes[sceneId];
-                  if (scene) {
-                    const sceneDetail = {
-                      id: scene.id,
-                      name: scene.name || t('ai_novel_writer_unnamed_scene'),
-                      content: scene.content || '',
-                      chapterId: chapter.id,
-                      chapterName: chapter.name || t('ai_novel_writer_unnamed_chapter'),
-                      actName: act.name || t('ai_novel_writer_unnamed_act'),
-                      originalIndices: { actIndex, chapterIndex, sceneIndex }
-                    };
-                    initialProcessingQueue.push(sceneDetail);
-                    options.push({
-                      value: scene.id,
-                      label: `${act.name || `Act ${actIndex + 1}`} / ${chapter.name || `Chapter ${chapterIndex + 1}`} / ${scene.name || `Scene ${sceneIndex + 1}`}`,
-                      originalIndices: { actIndex, chapterIndex, sceneIndex }
-                    });
-                  }
-                });
-              }
-            });
-          }
-        });
-      }
-      setSceneOptions(options);
-
-      let filteredQueue = [...initialProcessingQueue];
-      // Adjust filtering logic to handle DEFAULT_SCENE_OPTION_VALUE
-      const effectiveStartSceneId = selectedStartSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedStartSceneId;
-      const effectiveEndSceneId = selectedEndSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedEndSceneId;
-
-      if (effectiveStartSceneId) {
-        const startIndex = initialProcessingQueue.findIndex(s => s.id === effectiveStartSceneId);
-        if (startIndex !== -1) {
-          filteredQueue = initialProcessingQueue.slice(startIndex);
-        }
-      }
-
-      if (effectiveEndSceneId) {
-        // If a start scene is selected, search within the already sliced queue. Otherwise, search in the initial full queue.
-        const queueToSearchForEnd = effectiveStartSceneId ? filteredQueue : initialProcessingQueue;
-        const endIndexInThatQueue = queueToSearchForEnd.findIndex(s => s.id === effectiveEndSceneId);
-
-        if (endIndexInThatQueue !== -1) {
-          if (effectiveStartSceneId) {
-            // If start was selected, slice the `filteredQueue` (which starts from `effectiveStartSceneId`)
-            filteredQueue = filteredQueue.slice(0, endIndexInThatQueue + 1);
-          } else {
-            // If no start was selected, slice the `initialProcessingQueue`
-            const originalEndIndex = initialProcessingQueue.findIndex(s => s.id === effectiveEndSceneId);
-            if (originalEndIndex !== -1) { // Should always be found if endIndexInThatQueue was found
-              filteredQueue = initialProcessingQueue.slice(0, originalEndIndex + 1);
-            }
-          }
-        }
-      }
-
-      setScenesQueue(filteredQueue);
-      setTotalScenesCount(filteredQueue.length);
-
-      // Reset generation state as the queue/range might have changed
-      setIsGenerating(false);
-      setCurrentSceneIndex(0);
-      setScenesWrittenCount(0);
-      // Don't clear errorMessages or generatedContents here, only on explicit start
-      setCurrentStreamingText('');
-
-      if (filteredQueue.length > 0) {
-        setCurrentChapterName(filteredQueue[0].chapterName);
-        setCurrentSceneName(filteredQueue[0].name);
-      } else {
-        setCurrentChapterName('');
-        setCurrentSceneName('');
-      }
-
-      // Reset memory UI states for the (potentially new) first scene in queue
-      setCurrentSceneTokenBreakdown({ system: 0, query: 0, novelData: 0, currentText: 0 });
-      setCurrentSceneEstimatedTokens(0);
-      setCurrentSceneMaxPromptTokens(currentAIProfile?.contextLength || 4096);
-      setCurrentSceneNovelContextLevel(0);
-      setIsMemoryDetailOpen(false); // Close memory details when range changes
-
-    } else if (!isOpen) {
-      // Full reset when modal closes
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
-      }
-      setIsGenerating(false);
-      setSceneOptions([]);
-      setSelectedStartSceneId(DEFAULT_SCENE_OPTION_VALUE); // Reset to default placeholder value
-      setSelectedEndSceneId(DEFAULT_SCENE_OPTION_VALUE);   // Reset to default placeholder value
-      setIsRangeSelectorOpen(false);
-      setScenesQueue([]);
-      setTotalScenesCount(0);
-      setScenesWrittenCount(0);
-      setCurrentSceneIndex(0);
-      setCurrentChapterName('');
-      setCurrentSceneName('');
-      setErrorMessages([]);
-      setCurrentStreamingText('');
-      setGeneratedContents(new Map());
-      setHasAttemptedSaveOnStop(false);
-      setCurrentSceneTokenBreakdown({ system: 0, query: 0, novelData: 0, currentText: 0 });
-      setCurrentSceneEstimatedTokens(0);
-      setCurrentSceneMaxPromptTokens(currentAIProfile?.contextLength || 4096);
-      setCurrentSceneNovelContextLevel(0);
-      setIsMemoryDetailOpen(false);
-      setIsNovelDataCtxOpen(false);
-    }
-  }, [isOpen, novelData, currentAIProfile, selectedStartSceneId, selectedEndSceneId]);
-
-  const getActiveEndpointConfig = () => { // This function now primarily uses currentAIProfile state
-    if (!currentAIProfile) {
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_error_no_profile')]);
-      return null;
-    }
-    if (!currentAIProfile.endpointUrl) {
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_error_profile_no_url', { profileName: currentAIProfile.name, profileId: currentAIProfile.id })]);
-      return null;
-    }
-    return {
-      url: currentAIProfile.endpointUrl,
-      token: currentAIProfile.apiToken || '',
-      model: currentAIProfile.modelName,
-      maxOutputTokens: currentAIProfile.maxOutputTokens || 1024,
-      contextLength: currentAIProfile.contextLength || 4096,
-      sampling: getSamplingParams(currentAIProfile),
-    };
+  const stopGeneration = () => {
+    abortControllerRef.current?.abort();
+    reviewResolveRef.current?.({ action: 'stop' });
+    reviewResolveRef.current = null;
+    setReviewText(null);
+    setIsGenerating(false);
   };
 
-  const processSceneQueue = async () => {
-    if (currentSceneIndex >= scenesQueue.length || !currentAIProfile) {
-      setIsGenerating(false);
-      return;
-    }
+  // Closing the modal or leaving the view ends the run. Finished scenes are already saved.
+  useEffect(() => () => {
+    abortControllerRef.current?.abort();
+    reviewResolveRef.current?.({ action: 'stop' });
+  }, []);
 
-    const currentSceneData = scenesQueue[currentSceneIndex];
-    setCurrentChapterName(currentSceneData.chapterName);
-    setCurrentSceneName(currentSceneData.name);
-    setCurrentStreamingText('');
-    setCurrentSceneNovelDataContextString(''); // Reset for current scene
+  useEffect(() => {
+    if (!isGenerating) return undefined;
+    const warn = (event) => {
+      event.preventDefault();
+      event.returnValue = '';
+    };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [isGenerating]);
 
-    const endpointConfig = getActiveEndpointConfig(); // Uses currentAIProfile
-    if (!endpointConfig) {
-      setIsGenerating(false);
-      return;
-    }
+  const addError = (message) => setErrorMessages(prev => [...prev, message]);
 
+  // Returns the scene text, or null when the scene has to be skipped.
+  const generateScene = async (scene, written, signal) => {
+    const url = currentAIProfile?.endpointUrl;
+    const maxOutputTokens = currentAIProfile.maxOutputTokens || 1024;
+    const contextLength = currentAIProfile.contextLength || 4096;
     const sceneTextPrompt = taskSettings[TASK_KEYS.SCENE_TEXT]?.prompt || t('ai_novel_writer_default_scene_prompt');
-
-    // The currentRunScenes local variable is no longer needed here, 
-    // as generateContextWithRetry now handles merging novelData.scenes with generatedContents.
+    const system = systemPrompt || t('ai_chat_modal_default_system_prompt');
 
     const contextResult = await generateContextWithRetry({
       strategy: 'sceneText',
-      baseData: {
-        ...(novelData || {}),
-        scenes: novelData?.scenes, // Pass original scenes from novelData prop
-        currentGeneratedContents: generatedContents, // Pass the map of currently generated contents
-        novelSynopsis
-      },
-      targetData: {
-        targetChapterId: currentSceneData.chapterId,
-        targetSceneId: currentSceneData.id,
-        currentSceneText: currentSceneData.content // Use original content of the scene to be written
-      },
+      baseData: { ...(novelData || {}), currentGeneratedContents: written },
+      targetData: { targetChapterId: scene.chapterId, targetSceneId: scene.id, currentSceneText: '' },
       aiProfile: currentAIProfile,
-      systemPromptText: systemPrompt,
+      systemPromptText: system,
       userQueryText: sceneTextPrompt,
     });
-
     if (contextResult.error || contextResult.level === -1) {
       const errorDetail = contextResult.error || t('ai_novel_writer_error_context_too_large_skip');
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_error_context_generation_failed', { sceneName: currentSceneData.name, error: errorDetail })]);
-      setCurrentSceneIndex(prev => prev + 1); // Skip to next scene
-      return;
+      addError(t('ai_novel_writer_error_context_generation_failed', { sceneName: scene.name, error: errorDetail }));
+      return null;
     }
-
     setCurrentSceneNovelContextLevel(contextResult.level);
-    setCurrentSceneNovelDataContextString(contextResult.contextString || ""); // Store for display
+    setCurrentSceneNovelDataContextString(contextResult.contextString || '');
 
-    const systemPromptTokens = tokenCount(systemPrompt);
+    const systemPromptTokens = tokenCount(system);
     const queryTokens = tokenCount(sceneTextPrompt);
-    // currentText is not explicitly added to payload by default in AINovelWriter, so 0 for breakdown unless logic changes
-    const currentTextInPayloadTokens = 0;
-
-    setCurrentSceneTokenBreakdown({
-      system: systemPromptTokens,
-      query: queryTokens,
-      novelData: contextResult.estimatedTokens,
-      currentText: currentTextInPayloadTokens
-    });
-    const totalEstTokens = systemPromptTokens + queryTokens + contextResult.estimatedTokens + currentTextInPayloadTokens;
+    const totalEstTokens = systemPromptTokens + queryTokens + contextResult.estimatedTokens;
+    const maxPrompt = contextLength - maxOutputTokens - 50; // Safety buffer, as in AISuggestionModal
+    setCurrentSceneTokenBreakdown({ system: systemPromptTokens, query: queryTokens, novelData: contextResult.estimatedTokens, currentText: 0 });
     setCurrentSceneEstimatedTokens(totalEstTokens);
-
-    const safetyBuffer = 50; // Consistent with AISuggestionModal
-    const calculatedMaxPrompt = (endpointConfig.contextLength || 4096) - (endpointConfig.maxOutputTokens || 1024) - safetyBuffer;
-    setCurrentSceneMaxPromptTokens(calculatedMaxPrompt > 0 ? calculatedMaxPrompt : 200);
-
-    if (totalEstTokens > calculatedMaxPrompt) {
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_error_prompt_too_large_skip', { sceneName: currentSceneData.name, currentTokens: totalEstTokens, maxTokens: calculatedMaxPrompt })]);
-      setCurrentSceneIndex(prev => prev + 1);
-      return;
+    setCurrentSceneMaxPromptTokens(maxPrompt > 0 ? maxPrompt : 200);
+    if (totalEstTokens > maxPrompt) {
+      addError(t('ai_novel_writer_error_prompt_too_large_skip', { sceneName: scene.name, currentTokens: totalEstTokens, maxTokens: maxPrompt }));
+      return null;
     }
 
-    let userContent = "";
-    if (contextResult.contextString && contextResult.contextString.trim() !== '') {
+    let userContent = '';
+    if (contextResult.contextString?.trim()) {
       userContent += `Novel Data Context (Level ${contextResult.level}):\n${contextResult.contextString}\n\n---\n`;
     }
     userContent += `User Query (Instructions for this scene):\n${sceneTextPrompt}`;
 
-    const payload = {
-      model: endpointConfig.model,
-      max_tokens: endpointConfig.maxOutputTokens,
-      ...endpointConfig.sampling,
-      messages: [
-        { role: 'system', content: systemPrompt || t('ai_chat_modal_default_system_prompt') },
-        { role: 'user', content: userContent },
-      ],
-      stream: true,
-    };
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${currentAIProfile.apiToken || ''}`,
+      },
+      body: JSON.stringify({
+        model: currentAIProfile.modelName,
+        max_tokens: maxOutputTokens,
+        ...getSamplingParams(currentAIProfile),
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: userContent },
+        ],
+        stream: true,
+      }),
+      signal,
+    });
+    if (!response.ok) {
+      throw new Error(`API Error: ${response.status} - ${await response.text()}`);
+    }
 
-    try {
-      const response = await fetch(endpointConfig.url, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${endpointConfig.token}`,
-        },
-        body: JSON.stringify(payload),
-        signal: abortControllerRef.current.signal,
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`API Error: ${response.status} - ${errorText}`);
-      }
-
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let fullSceneResponse = '';
-
-      while (true) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        if (abortControllerRef.current && abortControllerRef.current.signal.aborted) break;
-
-        buffer += decoder.decode(value, { stream: true });
-
-        let boundary = buffer.indexOf('\n\n');
-        while (boundary !== -1) {
-          const eventString = buffer.substring(0, boundary);
-          buffer = buffer.substring(boundary + 2);
-
-          if (eventString.startsWith('data: ')) {
-            const jsonData = eventString.substring('data: '.length).trim();
-            if (jsonData === '[DONE]') break;
-            try {
-              const parsed = JSON.parse(jsonData);
-              if (parsed.choices && parsed.choices[0]?.delta?.content) {
-                const chunk = parsed.choices[0].delta.content;
-                fullSceneResponse += chunk;
-                setCurrentStreamingText(prev => (prev + chunk).slice(-ROLLING_WINDOW_SIZE));
-              }
-            } catch (e) {
-              console.error('Error parsing stream JSON chunk:', e, jsonData);
-              setErrorMessages(prev => [...prev, t('ai_novel_writer_error_parsing_chunk', { sceneName: currentSceneData.name })]);
-            }
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let text = '';
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const events = buffer.split('\n\n');
+      buffer = events.pop();
+      for (const event of events) {
+        const data = event.startsWith('data: ') ? event.slice(6).trim() : '';
+        if (!data || data === '[DONE]') continue;
+        try {
+          const chunk = JSON.parse(data).choices?.[0]?.delta?.content;
+          if (chunk) {
+            text += chunk;
+            setCurrentStreamingText(prev => (prev + chunk).slice(-ROLLING_WINDOW_SIZE));
           }
-          boundary = buffer.indexOf('\n\n');
+        } catch (e) {
+          console.error('Error parsing stream JSON chunk:', e, data);
+          addError(t('ai_novel_writer_error_parsing_chunk', { sceneName: scene.name }));
         }
       }
-
-      if (abortControllerRef.current && abortControllerRef.current.signal.aborted) {
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_status_generation_stopped_for_scene', { sceneName: currentSceneData.name })]);
-      } else {
-        // Store content locally instead of immediate updateScene
-        setGeneratedContents(prevMap => new Map(prevMap).set(currentSceneData.id, fullSceneResponse));
-        setScenesWrittenCount(prev => prev + 1);
-      }
-
-    } catch (error) {
-      if (error.name === 'AbortError') {
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_status_generation_aborted_for_scene', { sceneName: currentSceneData.name })]);
-      } else {
-        console.error('Streaming error:', error);
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_error_generation_for_scene', { sceneName: currentSceneData.name, errorMessage: error.message })]);
-      }
-    } finally {
-      if (isGenerating && (!abortControllerRef.current || !abortControllerRef.current.signal.aborted)) {
-        setCurrentSceneIndex(prev => prev + 1);
-      }
     }
+    return text;
   };
 
-  useEffect(() => {
-    if (isGenerating && currentSceneIndex < scenesQueue.length) {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      abortControllerRef.current = new AbortController();
-      processSceneQueue();
-    } else if (isGenerating && currentSceneIndex >= scenesQueue.length && scenesQueue.length > 0) {
-      // All scenes processed, now batch update
-      setIsGenerating(false);
-      if (generatedContents.size > 0) {
-        let savedCount = 0;
-        generatedContents.forEach((content, sceneId) => {
-          updateScene({ id: sceneId, content: content });
-          savedCount++;
-        });
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_status_saved_summary', { savedCount, totalCount: totalScenesCount })]);
-        setGeneratedContents(new Map()); // Clear after successful full save
-      } else if (scenesWrittenCount === totalScenesCount && totalScenesCount > 0) {
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_status_process_complete', { writtenCount: scenesWrittenCount })]);
-      } else if (totalScenesCount === 0) { // Handles case where queue was empty from start
-        setErrorMessages(prev => [...prev, t('ai_novel_writer_status_no_scenes_to_process_at_end')]);
-      }
-    } else if (isGenerating && scenesQueue.length === 0) { // Edge case: started with no scenes
-      setIsGenerating(false);
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_status_no_scenes_to_process_at_start')]);
+  const runGeneration = async () => {
+    if (!currentAIProfile) return addError(t('ai_novel_writer_error_no_profile'));
+    if (!currentAIProfile.endpointUrl) {
+      return addError(t('ai_novel_writer_error_profile_no_url', { profileName: currentAIProfile.name, profileId: currentAIProfile.id }));
     }
 
-    // Cleanup function
-    return () => {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-        abortControllerRef.current = null;
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const queue = targetScenes;
+    const written = new Map(); // scene id -> new text, so later scenes see earlier ones
+    setRunScenes(queue);
+    setDoneCount(0);
+    setErrorMessages([]);
+    setIsGenerating(true);
+
+    for (let i = 0; i < queue.length && !controller.signal.aborted; i++) {
+      const scene = queue[i];
+      setCurrentScene(scene);
+      setCurrentStreamingText('');
+      try {
+        let text = await generateScene(scene, written, controller.signal);
+        if (controller.signal.aborted) break;
+        if (text === null) continue;
+        if (!text.trim()) {
+          addError(t('ai_novel_writer_error_empty_response', { sceneName: scene.name }));
+          continue;
+        }
+        if (reviewEach) {
+          setReviewText(text);
+          const decision = await new Promise(resolve => { reviewResolveRef.current = resolve; });
+          reviewResolveRef.current = null;
+          setReviewText(null);
+          if (decision.action === 'stop') break;
+          if (decision.action === 'regenerate') {
+            i--;
+            continue;
+          }
+          text = decision.text;
+        }
+        updateScene({ id: scene.id, content: text });
+        written.set(scene.id, text);
+        setDoneCount(written.size);
+      } catch (error) {
+        if (controller.signal.aborted) break;
+        console.error('Streaming error:', error);
+        addError(t('ai_novel_writer_error_generation_for_scene', { sceneName: scene.name, errorMessage: error.message }));
       }
-    };
-  }, [isGenerating, currentSceneIndex]); // Removed scenesQueue from deps to avoid re-triggering on initial setup
+    }
+
+    if (abortControllerRef.current !== controller) return undefined; // a newer run took over
+    if (controller.signal.aborted) addError(t('ai_novel_writer_status_stopped_by_user'));
+    addError(t('ai_novel_writer_status_saved_summary', { savedCount: written.size, totalCount: queue.length }));
+    setIsGenerating(false);
+    return undefined;
+  };
 
   const handleStartStopGeneration = () => {
-    if (isGenerating) { // Stop
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      setIsGenerating(false);
-      promptAndSavePartial(t('ai_novel_writer_status_stopped_by_user'));
-      setHasAttemptedSaveOnStop(true);
-    } else { // Start
-      if (scenesQueue.length === 0) {
-        setErrorMessages([t('ai_novel_writer_status_no_scenes_to_process_at_start')]); // Re-using, might need more specific key
-        return;
-      }
-      setErrorMessages([]);
-      setScenesWrittenCount(0);
-      setCurrentSceneIndex(0);
-      setGeneratedContents(new Map()); // Clear any previous partial data before new start
-      setHasAttemptedSaveOnStop(false);
-      setIsGenerating(true);
-    }
+    if (isGenerating) stopGeneration();
+    else if (overwriteCount > 0) setIsOverwriteConfirmOpen(true);
+    else runGeneration();
   };
 
-  const promptAndSavePartial = (actionContextKey = t('ai_novel_writer_status_interrupted')) => {
-    // actionContextKey is now expected to be a pre-translated string or a key that t() can resolve
-    // If it's a dynamic string like "stopped by user", it should be translated before calling this function.
-    // For simplicity, we'll assume actionContextKey is either a direct string or a translation key.
-    // If it's a key, t() will handle it. If it's already translated, t() will return it as is.
-    const translatedActionContext = typeof actionContextKey === 'string' ? actionContextKey : t('ai_novel_writer_status_interrupted');
+  const decide = (action) => reviewResolveRef.current?.({ action, text: reviewText });
 
-    if (translatedActionContext === t('ai_novel_writer_status_stopped_by_user')) {
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_status_stopped_by_user')]);
-    } else if (translatedActionContext === t('ai_novel_writer_status_interrupted')) { // Default or explicit "interrupted"
-      setErrorMessages(prev => [...prev, t('ai_novel_writer_status_interrupted')]);
-    }
-    // If actionContextKey was something else, it might not add an extra error message here,
-    // relying on the dialog description to convey the context.
-
-    if (generatedContents.size > 0) {
-      confirmActionExecutedRef.current = false; // Reset before showing modal
-      setConfirmModalState({
-        isOpen: true,
-        title: t('ai_novel_writer_confirm_save_partial_title'),
-        description: t('ai_novel_writer_confirm_save_partial_description', { actionContext: translatedActionContext, count: generatedContents.size }),
-        confirmText: t('ai_novel_writer_button_save_progress'),
-        cancelText: t('ai_novel_writer_button_discard_progress'),
-        onConfirm: () => {
-          let savedCount = 0;
-          generatedContents.forEach((content, sceneId) => {
-            updateScene({ id: sceneId, content: content });
-            savedCount++;
-          });
-          setErrorMessages(prev => [...prev, t('ai_novel_writer_status_saved_partial_summary', { count: savedCount })]);
-          setGeneratedContents(new Map());
-          confirmActionExecutedRef.current = true;
-        },
-      });
-    } else {
-      // No content to save, ensure it's cleared if action implies it (e.g. stop)
-      // This path means no prompt will be shown.
-      // If called from stop/close, and no content, it's fine.
-    }
-  };
-
-  const getSceneComparableOrder = (sceneId) => {
-    if (!sceneId || sceneOptions.length === 0) return null;
-    const sceneDetail = sceneOptions.find(s => s.value === sceneId);
-    if (!sceneDetail || !sceneDetail.originalIndices) return null;
-    const { actIndex, chapterIndex, sceneIndex } = sceneDetail.originalIndices;
-    const pad = (num) => String(num).padStart(3, '0'); // Pad for correct string comparison
-    return `${pad(actIndex)}_${pad(chapterIndex)}_${pad(sceneIndex)}`;
-  };
-
-  const isStartAfterEnd = () => {
-    const effectiveStartSceneId = selectedStartSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedStartSceneId;
-    const effectiveEndSceneId = selectedEndSceneId === DEFAULT_SCENE_OPTION_VALUE ? '' : selectedEndSceneId;
-
-    if (!effectiveStartSceneId || !effectiveEndSceneId) return false;
-
-    const startOrder = getSceneComparableOrder(effectiveStartSceneId);
-    const endOrder = getSceneComparableOrder(effectiveEndSceneId);
-    return startOrder && endOrder && startOrder > endOrder;
-  };
-
-  const progressValue = totalScenesCount > 0 ? (scenesWrittenCount / totalScenesCount) * 100 : 0;
+  const totalScenesCount = isGenerating ? runScenes.length : targetScenes.length;
+  const progressValue = isGenerating && runScenes.length > 0 ? (doneCount / runScenes.length) * 100 : 0;
 
   const handleCloseModal = () => {
-    if (isGenerating) {
-      if (abortControllerRef.current) {
-        abortControllerRef.current.abort();
-      }
-      setIsGenerating(false);
-      if (!hasAttemptedSaveOnStop) {
-        promptAndSavePartial(t('ai_novel_writer_status_interrupted')); // Explicitly pass translated key
-      }
-    } else {
-      // Not generating.
-      // If stop button was clicked, hasAttemptedSaveOnStop is true.
-      // promptAndSavePartial would have been called, and generatedContents handled.
-      // If generation completed successfully, generatedContents is cleared.
-      // If generation stopped due to error (not user stop), and not all scenes done:
-      if (!hasAttemptedSaveOnStop && generatedContents.size > 0 && scenesWrittenCount < totalScenesCount) {
-        promptAndSavePartial(t('ai_novel_writer_status_interrupted')); // Or a more specific key if available
-      } else if (generatedContents.size > 0) {
-        // Fallback: if there's still content and no other path handled it, clear it on close.
-        // This might happen if promptAndSavePartial was called, user cancelled, and modal wasn't closed immediately.
-        // The onOpenChange of ConfirmModal should handle this.
-      }
-    }
+    stopGeneration();
     onClose();
   };
 
   return (
     <> {/* Fragment to hold Dialog and ConfirmModal */}
-      <Dialog open={isOpen && !confirmModalState.isOpen} onOpenChange={(open) => !open && handleCloseModal()}>
-        {/* Main Dialog Content, only show if confirm modal is NOT open to prevent overlap issues */}
-        <DialogContent className="sm:max-w-lg md:max-w-xl lg:max-w-2xl w-[90vw] h-[85vh] flex flex-col p-0"> {/* Added h-[85vh] */}
+      <Dialog open={isOpen && !isOverwriteConfirmOpen} onOpenChange={(open) => !open && reviewText === null && handleCloseModal()}>
+                <DialogContent className="sm:max-w-lg md:max-w-xl lg:max-w-2xl w-[90vw] h-[85vh] flex flex-col p-0"> {/* Added h-[85vh] */}
           <DialogHeader className="p-6 pb-4">
             <DialogTitle className="flex items-center">
               <WandSparkles className="mr-2 h-5 w-5 text-primary" />
@@ -595,8 +341,8 @@ export const AINovelWriterModal = ({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value={DEFAULT_SCENE_OPTION_VALUE}>{t('ai_chat_modal_placeholder_from_first_scene')}</SelectItem>
-                          {sceneOptions.map(option => (
-                            <SelectItem key={`start-${option.value}`} value={option.value}>
+                          {allScenes.map(option => (
+                            <SelectItem key={`start-${option.id}`} value={option.id}>
                               {option.label}
                             </SelectItem>
                           ))}
@@ -615,8 +361,8 @@ export const AINovelWriterModal = ({
                         </SelectTrigger>
                         <SelectContent>
                           <SelectItem value={DEFAULT_SCENE_OPTION_VALUE}>{t('ai_chat_modal_placeholder_to_last_scene')}</SelectItem>
-                          {sceneOptions.map(option => (
-                            <SelectItem key={`end-${option.value}`} value={option.value}>
+                          {allScenes.map(option => (
+                            <SelectItem key={`end-${option.id}`} value={option.id}>
                               {option.label}
                             </SelectItem>
                           ))}
@@ -632,8 +378,30 @@ export const AINovelWriterModal = ({
                 </CollapsibleContent>
               </Collapsible>
 
+              <div className="flex flex-col gap-2 text-sm">
+                <div className="flex items-center space-x-2">
+                  <Checkbox id="skipWritten" checked={skipWritten} onCheckedChange={(v) => setSkipWritten(v === true)} disabled={isGenerating} />
+                  <Label htmlFor="skipWritten">{t('ai_novel_writer_skip_written')}</Label>
+                </div>
+                <div className="flex items-center space-x-2">
+                  <Checkbox id="reviewEach" checked={reviewEach} onCheckedChange={(v) => setReviewEach(v === true)} disabled={isGenerating} />
+                  <Label htmlFor="reviewEach">{t('ai_novel_writer_review_each')}</Label>
+                </div>
+              </div>
+
+              {reviewText !== null && (
+                <div className="space-y-2 border rounded-md p-3">
+                  <Label htmlFor="reviewText">{t('ai_novel_writer_review_title', { sceneName: currentScene?.name })}</Label>
+                  <Textarea id="reviewText" value={reviewText} onChange={(e) => setReviewText(e.target.value)} className="h-64" />
+                  <div className="flex justify-end gap-2">
+                    <Button variant="outline" onClick={() => decide('regenerate')}>{t('ai_novel_writer_review_regenerate')}</Button>
+                    <Button onClick={() => decide('accept')} disabled={!reviewText.trim()}>{t('ai_novel_writer_review_accept')}</Button>
+                  </div>
+                </div>
+              )}
+
               {/* Memory Progress Bar & Details for Current Scene */}
-              {isGenerating && scenesQueue[currentSceneIndex] && (
+              {isGenerating && currentScene && (
                 <>
                   <div className="flex items-center gap-2 py-3 border-b">
                     <Database className="h-5 w-5 text-muted-foreground" />
@@ -647,7 +415,7 @@ export const AINovelWriterModal = ({
                   <Collapsible open={isMemoryDetailOpen} onOpenChange={setIsMemoryDetailOpen} className="py-2 border-b text-xs">
                     <CollapsibleTrigger asChild>
                       <Button variant="link" className="p-0 h-auto text-xs text-muted-foreground flex items-center">
-                        {t('ai_novel_writer_memory_details_title', { sceneName: scenesQueue[currentSceneIndex].name, level: currentSceneNovelContextLevel > 0 ? currentSceneNovelContextLevel : currentSceneNovelContextLevel === -1 ? t('ai_novel_writer_memory_details_level_err') : t('ai_novel_writer_memory_details_level_na') })}
+                        {t('ai_novel_writer_memory_details_title', { sceneName: currentScene.name, level: currentSceneNovelContextLevel > 0 ? currentSceneNovelContextLevel : currentSceneNovelContextLevel === -1 ? t('ai_novel_writer_memory_details_level_err') : t('ai_novel_writer_memory_details_level_na') })}
                         {isMemoryDetailOpen ? <ChevronDown className="h-3 w-3 ml-1" /> : <ChevronRight className="h-3 w-3 ml-1" />}
                       </Button>
                     </CollapsibleTrigger>
@@ -700,7 +468,7 @@ export const AINovelWriterModal = ({
                   <Collapsible open={isNovelDataCtxOpen} onOpenChange={setIsNovelDataCtxOpen} className="py-2 border-b text-xs">
                     <CollapsibleTrigger asChild>
                       <Button variant="link" className="p-0 h-auto text-xs text-muted-foreground flex items-center">
-                        {t('ai_novel_writer_view_full_prompt_button', { sceneName: scenesQueue[currentSceneIndex].name })}
+                        {t('ai_novel_writer_view_full_prompt_button', { sceneName: currentScene.name })}
                         {isNovelDataCtxOpen ? <ChevronDown className="h-3 w-3 ml-1" /> : <ChevronRight className="h-3 w-3 ml-1" />}
                       </Button>
                     </CollapsibleTrigger>
@@ -720,8 +488,8 @@ export const AINovelWriterModal = ({
                 <div className="flex justify-between mb-1 text-sm">
                   <span>{t('ai_novel_writer_label_overall_progress')}</span>
                   <span>
-                    {scenesQueue.length > 0 || totalScenesCount > 0 ?
-                      t('ai_novel_writer_progress_stats', { writtenCount: scenesWrittenCount, totalCount: totalScenesCount }) :
+                    {totalScenesCount > 0 ?
+                      t('ai_novel_writer_progress_stats', { writtenCount: isGenerating ? doneCount : 0, totalCount: totalScenesCount }) :
                       t('ai_novel_writer_progress_no_scenes')
                     }
                   </span>
@@ -730,18 +498,12 @@ export const AINovelWriterModal = ({
               </div>
 
               <div className="text-sm text-muted-foreground">
-                {isGenerating && currentSceneIndex < totalScenesCount ? (
-                  <p>{t('ai_novel_writer_status_writing_scene', { chapterName: currentChapterName, sceneName: currentSceneName })}</p>
-                ) : scenesWrittenCount === totalScenesCount && totalScenesCount > 0 && !isGenerating ? (
-                  <p>{t('ai_novel_writer_status_generation_complete')}</p>
-                ) : !isGenerating && scenesWrittenCount > 0 && scenesWrittenCount < totalScenesCount ? (
-                  <p>{t('ai_novel_writer_status_generation_paused', { writtenCount: scenesWrittenCount, totalCount: totalScenesCount })}</p>
-                ) : !isGenerating && scenesWrittenCount === 0 && totalScenesCount > 0 ? (
+                {isGenerating && currentScene ? (
+                  <p>{t('ai_novel_writer_status_writing_scene', { chapterName: currentScene.chapterName, sceneName: currentScene.name })}</p>
+                ) : totalScenesCount > 0 ? (
                   <p>{t('ai_novel_writer_status_ready_to_start', { totalCount: totalScenesCount })}</p>
-                ) : !isGenerating && totalScenesCount === 0 ? (
-                  <p>{t('ai_novel_writer_status_no_scenes_in_queue')}</p>
                 ) : (
-                  <p>{t('ai_novel_writer_status_unavailable')}</p>
+                  <p>{t('ai_novel_writer_status_no_scenes_in_queue')}</p>
                 )}
               </div>
 
@@ -772,16 +534,12 @@ export const AINovelWriterModal = ({
           </ScrollArea> {/* Closing ScrollArea tag added here */}
 
           <DialogFooter className="p-6 pt-4 border-t mt-auto">
-            <Button variant="outline" onClick={handleCloseModal} disabled={isGenerating && scenesQueue.length > 0 && totalScenesCount > 0}>
+            <Button variant="outline" onClick={handleCloseModal} disabled={isGenerating}>
               {t('ai_novel_writer_button_close')}
             </Button>
             <Button
               onClick={handleStartStopGeneration}
-              disabled={
-                (totalScenesCount === 0 && !isGenerating && scenesQueue.length === 0) ||
-                isStartAfterEnd() ||
-                (isGenerating && scenesQueue.length === 0) // Also disable if generating but queue became empty (shouldn't happen)
-              }
+              disabled={!isGenerating && targetScenes.length === 0}
             >
               {isGenerating ? t('ai_novel_writer_button_stop_writing') : t('ai_novel_writer_button_start_writing')}
             </Button>
@@ -790,27 +548,13 @@ export const AINovelWriterModal = ({
       </Dialog>
 
       <ConfirmModal
-        open={confirmModalState.isOpen}
-        onOpenChange={(openState) => {
-          if (!openState) { // Modal is closing
-            if (!confirmActionExecutedRef.current && confirmModalState.isOpen) {
-              // It was open, it's now closing, AND confirm action didn't run (i.e. cancel)
-              setErrorMessages(prev => [...prev, t('ai_novel_writer_status_partial_not_saved')]);
-              setGeneratedContents(new Map()); // Clear if cancelled
-            }
-            confirmActionExecutedRef.current = false; // Reset for next time
-          }
-          setConfirmModalState(prev => ({ ...prev, isOpen: openState }));
-        }}
-        title={confirmModalState.title}
-        description={confirmModalState.description}
-        onConfirm={() => {
-          if (confirmModalState.onConfirm) {
-            confirmModalState.onConfirm();
-          }
-        }}
-        confirmText={confirmModalState.confirmText}
-        cancelText={confirmModalState.cancelText}
+        open={isOverwriteConfirmOpen}
+        onOpenChange={setIsOverwriteConfirmOpen}
+        title={t('ai_novel_writer_confirm_overwrite_title')}
+        description={t('ai_novel_writer_confirm_overwrite_description', { count: overwriteCount })}
+        onConfirm={runGeneration}
+        confirmText={t('ai_novel_writer_button_start_writing')}
+        cancelText={t('cancel')}
       />
     </>
   );

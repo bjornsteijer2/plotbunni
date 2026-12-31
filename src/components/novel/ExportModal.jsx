@@ -15,6 +15,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { useToast } from '@/hooks/use-toast';
 import { useSettings } from '@/context/SettingsContext'; // Added
 import JSZip from 'jszip'; // Added for ZIP export
+import { buildDocxParts } from '@/lib/docx';
 
 
 export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
@@ -363,7 +364,66 @@ export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
     }
   };
 
+  const generateDocxFile = async () => {
+    if (!isDataLoaded || !novelData || !novelData.novelName || !novelData.acts || !novelData.chapters || !novelData.scenes || !novelData.actOrder) {
+      toast({ title: t('export_modal_toast_error_title'), description: t('export_modal_toast_error_data_missing_desc'), variant: "destructive" });
+      return;
+    }
+    const { novelName, authorName, synopsis, acts, chapters, scenes, actOrder } = novelData;
+    const blocks = [{ text: novelName, style: 'Title' }];
+    if (authorName) blocks.push({ text: t('export_modal_content_by_author', { authorName }), style: 'Subtitle' });
+    if (synopsis) {
+      blocks.push({ text: t('export_modal_content_synopsis_heading'), style: 'Heading1' }, { text: synopsis });
+    }
+    const actList = actOrder.map(id => acts[id]).filter(Boolean);
+    const chaptersOf = (act) => (act.chapterOrder || []).map(id => chapters[id]).filter(Boolean);
+    const scenesOf = (chapter) => (chapter.sceneOrder || []).map(id => scenes[id]).filter(Boolean);
+    const actName = (act) => act.name || t('export_modal_content_unnamed_act');
+    const chapterName = (chapter) => chapter.name || t('export_modal_content_unnamed_chapter');
+
+    if (includeToc) {
+      blocks.push({ text: t('export_modal_content_toc_heading'), style: 'Heading1' });
+      actList.forEach(act => {
+        blocks.push({ text: showActSceneNames ? actName(act) : t('export_modal_act_placeholder') });
+        chaptersOf(act).forEach(chapter => {
+          blocks.push({ text: `    ${showActSceneNames ? chapterName(chapter) : t('export_modal_chapter_placeholder')}` });
+        });
+      });
+    }
+    actList.forEach(act => {
+      if (showActSceneNames) blocks.push({ text: actName(act), style: 'Heading1' });
+      chaptersOf(act).forEach(chapter => {
+        if (showActSceneNames) blocks.push({ text: chapterName(chapter), style: 'Heading2' });
+        scenesOf(chapter).forEach(scene => {
+          if (showActSceneNames) blocks.push({ text: scene.name || t('export_modal_content_unnamed_scene'), style: 'Heading3' });
+          blocks.push({ text: scene.content || t('export_modal_content_no_scene_content_txt') });
+        });
+      });
+    });
+
+    try {
+      const zip = new JSZip();
+      Object.entries(buildDocxParts(blocks)).forEach(([path, xml]) => zip.file(path, xml, { createFolders: false }));
+      const fileName = `${novelName.replace(/[^a-z0-9]/gi, '_').toLowerCase() || 'novel'}.docx`;
+      downloadFile({
+        data: await zip.generateAsync({ type: 'blob' }),
+        fileName,
+        fileType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+      toast({ title: t('export_modal_toast_exported_title'), description: t('export_modal_toast_file_downloaded_desc', { fileName }) });
+      onClose();
+    } catch (error) {
+      console.error("Error generating DOCX:", error);
+      toast({ title: t('export_modal_toast_error_title'), description: error.message, variant: "destructive" });
+    }
+  };
+
   const handleExport = async () => {
+    if (exportFormat === 'docx') {
+      await generateDocxFile();
+      return;
+    }
+
     if (exportFormat === 'pdf') {
       const docDefinition = generatePdfDocDefinition();
       if (docDefinition) {
@@ -438,6 +498,10 @@ export const ExportModal = ({ isOpen, onClose, novelData, isDataLoaded }) => {
               <div className="flex items-center space-x-2"> {/* Ensured space-x-2 for item and label */}
                 <RadioGroupItem value="pdf" id="r_pdf" />
                 <Label htmlFor="r_pdf">{t('export_modal_radio_label_pdf')}</Label>
+              </div>
+              <div className="flex items-center space-x-2">
+                <RadioGroupItem value="docx" id="r_docx" />
+                <Label htmlFor="r_docx">{t('export_modal_radio_label_docx')}</Label>
               </div>
               <div className="flex items-center space-x-2">
                 <RadioGroupItem value="zip" id="r_zip" />
